@@ -22,9 +22,11 @@ Filtro parental **dentro do YouTube da TV Samsung QN90B**: um módulo do [TizenB
 
 ## Código
 - **Fork do [TizenTube](https://github.com/reisxd/TizenTube)** (GPL-3.0; remote `upstream`). O que mantém: bloqueio de anúncios, SponsorBlock e o restante do TizenTube.
-- `mods/features/kidsFilter.js`: o filtro. Ele envolve o `JSON.parse` depois do TizenTube e:
-  - remove os cards cujo texto casa com as regras;
-  - troca a resposta do player por um erro **"Conteúdo bloqueado"** quando o título, a descrição ou as tags casam.
+- `mods/features/kidsFilter.js`: lógica pura (política por perfil, cards, player, legendas manuais), testada em `tests/`.
+- `mods/features/kidsState.js`: regras vindas do servidor pelo serviço local (`http://localhost:8085/kids/*`), com cópia no `localStorage`; perfil ativo; envio de eventos.
+- `mods/features/kidsHook.js`: envolve o `JSON.parse` depois do TizenTube. Remove os cards bloqueados; no player bloqueado, registra o evento e abre o vídeo de substituição. Confere as legendas manuais (não-ASR) no play.
+- `mods/ui/kidsProfiles.js`: tela de perfis, com teclado na tela para o PIN do Adulto. Aparece ao abrir e após inatividade. Trava os botões vermelho e verde (menus do TizenTube) para crianças. Shorts só para o Adulto.
+- `service/service.js`: ponte `/kids/config` e `/kids/event` para o servidor de regras, porque a página https não pode chamar http da rede local. O cast do celular abre o KidsTube, não o TizenTube original.
 - Shorts desligados por padrão (`enableShorts: false` em `mods/config.js`).
 - Build: `npm run build` (gera `dist/userScript.js` e `dist/service.js`). Testes: `npm test`.
 - **`dist/` é versionado**, porque o TizenBrew carrega o módulo do GitHub público pelo jsDelivr (`gh/ricardofelix1984/tizenkidstubefilter`). O GitLab é o repositório principal. Para publicar a `main` no GitHub, rode `scripts/publicar-github.sh`. O token fica no `.secrets.env`. O script envia só uma foto da árvore atual, sem o histórico do GitLab, recusa publicar se encontrar dado pessoal e limpa o cache do jsDelivr.

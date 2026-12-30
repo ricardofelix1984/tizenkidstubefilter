@@ -1,14 +1,7 @@
 // KidsTubeFilter: filtro parental sobre as respostas do YouTube TV (InnerTube).
 //
-// Deve ser importado DEPOIS de adblock.js: o JSON.parse daqui envolve o do TizenTube,
-// então vê as respostas já tratadas por ele.
-//
-// PoC: regras fixas de teste. Próximas etapas: regras por perfil vindas do servidor local,
-// legendas manuais (não-ASR) e tela de perfis com PIN.
-
-const TEST_RULES = [
-  { pattern: 'peppa', regex: false }, // palavra de teste da PoC
-];
+// Funções puras (testadas em tests/kidsFilter.test.mjs) + o gancho no JSON.parse.
+// Importar DEPOIS de adblock.js: este JSON.parse envolve o do TizenTube.
 
 const VIDEO_KEYS = ['tileRenderer', 'lockupViewModel', 'videoRenderer', 'compactVideoRenderer', 'gridVideoRenderer'];
 const TEXT_KEYS = new Set(['simpleText', 'text', 'content', 'label', 'title']);
@@ -21,12 +14,47 @@ function escapeRegex(s) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+function phraseRegex(text) {
+  const words = normalize(text).split(/\s+/).filter(Boolean).map(escapeRegex);
+  return new RegExp('(^|[^a-z0-9])' + words.join('\\s+') + '($|[^a-z0-9])');
+}
+
 export function compileRules(rules) {
-  return rules.map(({ pattern, regex }) => {
-    if (regex) return { pattern, re: new RegExp(normalize(pattern)) };
-    const words = normalize(pattern).split(/\s+/).filter(Boolean).map(escapeRegex);
-    return { pattern, re: new RegExp('\\b' + words.join('\\s+') + '\\b') };
-  });
+  const out = [];
+  for (const { pattern, regex } of rules || []) {
+    try {
+      out.push({ pattern, re: regex ? new RegExp(normalize(pattern)) : phraseRegex(pattern) });
+    } catch (e) {
+      console.warn('[KidsTubeFilter] regra inválida ignorada:', pattern);
+    }
+  }
+  return out;
+}
+
+// Política efetiva de um perfil (ou null = sem filtro, perfil Adulto).
+export function buildPolicy(config, profile) {
+  if (profile && profile.kind === 'adult') return null;
+  const kids = (config?.profiles || []).filter((p) => p.kind === 'child');
+  // Sem perfil escolhido ainda: o mais restrito (união das regras de todas as crianças).
+  const chosen = profile ? [profile] : kids;
+  const rules = [];
+  const channels = [];
+  let allowed = null;
+  for (const p of chosen) {
+    rules.push(...(p.rules || []));
+    channels.push(...(p.channels || []));
+    const set = new Set(p.allowedVideos || []);
+    allowed = allowed ? new Set([...allowed].filter((v) => set.has(v))) : set;
+  }
+  const redirect = config?.redirectVideoId || null;
+  const allowedVideos = allowed || new Set();
+  if (redirect) allowedVideos.add(redirect); // o vídeo de substituição nunca é bloqueado (evita loop)
+  return {
+    rules: compileRules(rules),
+    channels: channels.map((c) => ({ pattern: c, re: phraseRegex(c), raw: c })),
+    allowedVideos,
+    redirectVideoId: redirect,
+  };
 }
 
 export function findMatch(compiled, text) {
@@ -38,7 +66,6 @@ export function findMatch(compiled, text) {
   return null;
 }
 
-// Junta todo o texto visível de um card (título, canal, rótulo de acessibilidade).
 export function collectText(node, out = [], depth = 0) {
   if (!node || depth > 12) return out;
   if (Array.isArray(node)) {
@@ -55,41 +82,64 @@ export function collectText(node, out = [], depth = 0) {
   return out;
 }
 
+export function videoIdOf(item) {
+  return (
+    item?.tileRenderer?.contentId ||
+    item?.tileRenderer?.onSelectCommand?.watchEndpoint?.videoId ||
+    item?.lockupViewModel?.contentId ||
+    item?.videoRenderer?.videoId ||
+    item?.compactVideoRenderer?.videoId ||
+    item?.gridVideoRenderer?.videoId ||
+    null
+  );
+}
+
 function isVideoItem(item) {
   return item && typeof item === 'object' && VIDEO_KEYS.some((k) => item[k]);
 }
 
-// Percorre a resposta inteira e remove de qualquer lista os cards que casam com as regras.
-export function filterTree(node, compiled, stats = { removed: [] }, depth = 0) {
+// Motivo do bloqueio de um texto (palavra ou canal), ou null.
+export function verdict(policy, text, channelText) {
+  const word = findMatch(policy.rules, text);
+  if (word) return { reason: 'palavra', evidence: word };
+  const chan = findMatch(policy.channels, channelText ?? text);
+  if (chan) return { reason: 'canal', evidence: chan };
+  return null;
+}
+
+export function filterTree(node, policy, stats = { removed: [] }, depth = 0) {
   if (!node || typeof node !== 'object' || depth > 40) return stats;
   if (Array.isArray(node)) {
     for (let i = node.length - 1; i >= 0; i--) {
       const item = node[i];
       if (isVideoItem(item)) {
-        const hit = findMatch(compiled, collectText(item).join(' \n '));
-        if (hit) {
-          node.splice(i, 1);
-          stats.removed.push(hit);
-          continue;
+        const vid = videoIdOf(item);
+        if (!(vid && policy.allowedVideos.has(vid))) {
+          const v = verdict(policy, collectText(item).join(' \n '));
+          if (v) {
+            node.splice(i, 1);
+            stats.removed.push({ videoId: vid, ...v });
+            continue;
+          }
         }
       }
-      filterTree(item, compiled, stats, depth + 1);
+      filterTree(item, policy, stats, depth + 1);
     }
   } else {
-    for (const value of Object.values(node)) filterTree(value, compiled, stats, depth + 1);
+    for (const value of Object.values(node)) filterTree(value, policy, stats, depth + 1);
   }
   return stats;
 }
 
-// Resposta do player: bloqueia a reprodução se título ou descrição casarem.
-export function blockPlayer(r, compiled) {
+// Resposta do player: devolve o motivo e impede a reprodução se casar.
+export function blockPlayer(r, policy) {
   const details = r?.videoDetails;
   if (!details || !r.playabilityStatus) return null;
-  const hit =
-    findMatch(compiled, details.title) ||
-    findMatch(compiled, details.shortDescription) ||
-    findMatch(compiled, (details.keywords || []).join(' '));
-  if (!hit) return null;
+  if (policy.allowedVideos.has(details.videoId)) return null;
+  const text = [details.title, details.shortDescription, (details.keywords || []).join(' ')].join(' \n ');
+  const v = verdict(policy, text, `${details.author || ''} ${details.channelId || ''}`) ||
+    (findMatch(policy.channels, details.author) ? { reason: 'canal', evidence: details.author } : null);
+  if (!v) return null;
   r.playabilityStatus = {
     status: 'ERROR',
     reason: 'Conteúdo bloqueado',
@@ -101,28 +151,23 @@ export function blockPlayer(r, compiled) {
     },
   };
   r.streamingData = undefined;
-  return hit;
+  return { videoId: details.videoId, title: details.title, channel: details.author, ...v };
 }
 
-export function processResponse(r, compiled) {
-  if (!r || typeof r !== 'object') return;
-  const blocked = blockPlayer(r, compiled);
-  if (blocked) console.info('[KidsTubeFilter] reprodução bloqueada:', blocked);
-  const stats = filterTree(r, compiled);
-  if (stats.removed.length) console.info('[KidsTubeFilter] cards removidos:', stats.removed.length);
+// Legendas escritas por pessoas (ignora as automáticas, kind "asr").
+export function manualCaptionTracks(r) {
+  const tracks = r?.captions?.playerCaptionsTracklistRenderer?.captionTracks || [];
+  return tracks.filter((t) => t.kind !== 'asr' && t.baseUrl);
 }
 
-if (typeof window !== 'undefined' && !window.__kidsTubeFilter) {
-  window.__kidsTubeFilter = true;
-  const compiled = compileRules(TEST_RULES);
-  const parse = JSON.parse;
-  JSON.parse = function () {
-    const r = parse.apply(this, arguments);
-    try {
-      processResponse(r, compiled);
-    } catch (e) {
-      console.error('[KidsTubeFilter] erro no filtro', e);
-    }
-    return r;
-  };
+const VTT_TIMING = /^\d{2}:\d{2}(:\d{2})?\.\d{3}\s+-->/;
+export function vttToText(vtt) {
+  const out = [];
+  for (const raw of String(vtt).split('\n')) {
+    const line = raw.trim();
+    if (!line || line === 'WEBVTT' || /^(Kind|Language|NOTE)/.test(line) || VTT_TIMING.test(line) || /^\d+$/.test(line)) continue;
+    const clean = line.replace(/<[^>]+>/g, '').trim();
+    if (clean && out[out.length - 1] !== clean) out.push(clean);
+  }
+  return out.join(' ');
 }

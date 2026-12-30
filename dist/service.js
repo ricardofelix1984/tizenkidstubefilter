@@ -8651,8 +8651,8 @@ var ejs = ejs$1;
 var os = require$$2$2;
 var util$2 = require$$0$4;
 var events = require$$1$1;
-var http$3 = require$$7$1;
-var URL$1 = require$$8;
+var http$4 = require$$7$1;
+var URL$2 = require$$8;
 var xml2js = xml2js$1;
 var cors$1 = libExports;
 var gate = gate$1;
@@ -8954,7 +8954,7 @@ var DIALClient = function DIALClient(options) {
     this.ssdpPeer.close();
   };
   var getDialDevice = function getDialDevice(deviceDescriptionUrl, callback) {
-    http$3.get(deviceDescriptionUrl, function (res) {
+    http$4.get(deviceDescriptionUrl, function (res) {
       var applicationUrl = res.headers["application-url"];
       if (res.statusCode == 200 && applicationUrl) {
         if (applicationUrl.lastIndexOf("/") == applicationUrl.length - 1) {
@@ -9040,7 +9040,7 @@ DialDevice.prototype.getAppInfoXml = function (appName, callback) {
     callback && callback(null, err);
     return;
   }
-  http$3.get(appUrl, function (res) {
+  http$4.get(appUrl, function (res) {
     if (res.statusCode == 200) {
       var appInfoXml = "";
       res.setEncoding('utf8');
@@ -9094,7 +9094,7 @@ DialDevice.prototype.launchApp = function (appName, launchData, contentType, cal
     callback && callback(null, err);
     return;
   }
-  appUrl = URL$1.parse(appUrl);
+  appUrl = URL$2.parse(appUrl);
   var contentLength = launchData && Buffer.byteLength(launchData) || 0;
   var options = {
     host: appUrl.hostname,
@@ -9106,7 +9106,7 @@ DialDevice.prototype.launchApp = function (appName, launchData, contentType, cal
       'CONTENT-LENGTH': contentLength
     }
   };
-  var req = http$3.request(options, function (res) {
+  var req = http$4.request(options, function (res) {
     var launchRes = "";
     res.setEncoding('utf8');
     res.on('data', function (chunk) {
@@ -9134,14 +9134,14 @@ DialDevice.prototype.stopApp = function (appName, pid, callback) {
     callback && callback(null, err);
     return;
   }
-  stopUrl = URL$1.parse(stopUrl);
+  stopUrl = URL$2.parse(stopUrl);
   var options = {
     host: stopUrl.hostname,
     port: stopUrl.port,
     path: stopUrl.path,
     method: 'DELETE'
   };
-  var req = http$3.request(options, function (res) {
+  var req = http$4.request(options, function (res) {
     callback && callback(res.statusCode);
   }).on('error', function (err) {
     callback && callback(null, err);
@@ -38647,7 +38647,7 @@ function decode_param(val) {
  * @private
  */
 
-var http$2 = require$$7$1;
+var http$3 = require$$7$1;
 
 /**
  * Module exports.
@@ -38662,7 +38662,7 @@ var methods$2 = getCurrentNodeMethods() || getBasicNodeMethods();
  */
 
 function getCurrentNodeMethods() {
-  return http$2.METHODS && http$2.METHODS.map(function lowerCaseMethod(method) {
+  return http$3.METHODS && http$3.METHODS.map(function lowerCaseMethod(method) {
     return method.toLowerCase();
   });
 }
@@ -47660,7 +47660,7 @@ var accepts = accepts$1;
 var deprecate$1 = depd_1('express');
 var isIP = require$$4$2.isIP;
 var typeis = typeIsExports;
-var http$1 = require$$7$1;
+var http$2 = require$$7$1;
 var fresh = fresh_1;
 var parseRange = rangeParser_1;
 var parse$2 = parseurlExports;
@@ -47671,7 +47671,7 @@ var proxyaddr = proxyAddrExports;
  * @public
  */
 
-var req = Object.create(http$1.IncomingMessage.prototype);
+var req = Object.create(http$2.IncomingMessage.prototype);
 
 /**
  * Module exports.
@@ -48429,7 +48429,7 @@ var createError = httpErrorsExports;
 var deprecate = depd_1('express');
 var encodeUrl = encodeurl;
 var escapeHtml = escapeHtml_1;
-var http = require$$7$1;
+var http$1 = require$$7$1;
 var isAbsolute = utils.isAbsolute;
 var onFinished = onFinishedExports;
 var path = require$$1$3;
@@ -48451,7 +48451,7 @@ var vary = varyExports;
  * @public
  */
 
-var res = Object.create(http.ServerResponse.prototype);
+var res = Object.create(http$1.ServerResponse.prototype);
 
 /**
  * Module exports.
@@ -50118,7 +50118,7 @@ function stringToBytes(str) {
   return bytes;
 }
 var DNS = '6ba7b810-9dad-11d1-80b4-00c04fd430c8';
-var URL = '6ba7b811-9dad-11d1-80b4-00c04fd430c8';
+var URL$1 = '6ba7b811-9dad-11d1-80b4-00c04fd430c8';
 function v35(version, hash, value, namespace, buf, offset) {
   var _namespace;
   var valueBytes = typeof value === 'string' ? stringToBytes(value) : value;
@@ -50152,7 +50152,7 @@ function v3(value, namespace, buf, offset) {
   return v35(0x30, md5, value, namespace, buf, offset);
 }
 v3.DNS = DNS;
-v3.URL = URL;
+v3.URL = URL$1;
 
 var randomUUID = typeof crypto !== 'undefined' && crypto.randomUUID && crypto.randomUUID.bind(crypto);
 var _native = {
@@ -50254,7 +50254,7 @@ function v5(value, namespace, buf, offset) {
   return v35(0x50, sha1, value, namespace, buf, offset);
 }
 v5.DNS = DNS;
-v5.URL = URL;
+v5.URL = URL$1;
 
 function v6(options, buf, offset) {
   var _options, _offset;
@@ -50388,6 +50388,55 @@ var corsOptions = {
   optionsSuccessStatus: 204
 };
 app.use(cors(corsOptions));
+
+// --- KidsTubeFilter: ponte para o servidor de regras na rede local --------------------
+// A página do YouTube é https e não pode chamar http da LAN; o serviço (na TV) pode.
+var KIDS_SERVER = 'http://192.168.0.61:8080';
+var http = require$$7$1;
+function kidsProxy(method, path, body, res) {
+  var url = new URL(KIDS_SERVER + path);
+  var req = http.request({
+    hostname: url.hostname,
+    port: url.port || 80,
+    path: url.pathname,
+    method: method,
+    headers: body ? {
+      'Content-Type': 'application/json',
+      'Content-Length': Buffer.byteLength(body)
+    } : {},
+    timeout: 8000
+  }, function (up) {
+    var data = '';
+    up.on('data', function (chunk) {
+      data += chunk;
+    });
+    up.on('end', function () {
+      res.status(up.statusCode || 502).type('application/json').send(data);
+    });
+  });
+  req.on('timeout', function () {
+    return req.destroy(new Error('timeout'));
+  });
+  req.on('error', function (e) {
+    if (!res.headersSent) res.status(502).json({
+      ok: false,
+      error: String(e.message || e)
+    });
+  });
+  if (body) req.write(body);
+  req.end();
+}
+app.get('/kids/config', function (req, res) {
+  return kidsProxy('GET', '/api/config', null, res);
+});
+app.post('/kids/event', express.text({
+  type: '*/*',
+  limit: '64kb'
+}), function (req, res) {
+  return kidsProxy('POST', '/api/events', typeof req.body === 'string' ? req.body : JSON.stringify(req.body || {}), res);
+});
+// -------------------------------------------------------------------------------------
+
 var PORT = commonjsGlobal.isTizenTube ? 8095 : 8085;
 var apps = {
   "YouTube": {
@@ -50399,8 +50448,9 @@ var apps = {
     launch: function launch(launchData) {
       var tbPackageId = tizen.application.getAppInfo().packageId;
       tizen.application.launchAppControl(new tizen.ApplicationControl("http://tizen.org/appcontrol/operation/view", null, null, null, [new tizen.ApplicationControlData("module", [JSON.stringify({
-        moduleName: '@foxreis/tizentube',
-        moduleType: 'npm',
+        // KidsTubeFilter: o cast abre o KidsTube (com filtro), não o TizenTube original
+        moduleName: 'ricardofelix1984/tizenkidstubefilter',
+        moduleType: 'gh',
         args: launchData
       })])]), "".concat(tbPackageId, ".").concat(commonjsGlobal.isTizenTube ? 'TizenTubeStandalone' : 'TizenBrewStandalone'));
     }

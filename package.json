@@ -1,8 +1,8 @@
 {
   "name": "kidstubefilter",
   "appName": "KidsTube",
-  "version": "0.1.0",
-  "description": "Fork do TizenTube com filtro parental: sem Shorts, bloqueio por título e descrição (PoC).",
+  "version": "0.2.1",
+  "description": "Fork do TizenTube com filtro parental: perfis, PIN do adulto, sem Shorts, bloqueio por título, descrição, canal e legenda manual.",
   "packageType": "mods",
   "websiteURL": "https://youtube.com/tv?additionalDataUrl=http%3A%2F%2Flocalhost%3A8085%2Fdial%2Fapps%2FYouTube",
   "main": "dist/userScript.js",

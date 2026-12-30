@@ -1,0 +1,19 @@
+[Unit]
+Description=KidsTube: servidor de regras (API da TV + painel dos pais)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=kidstube
+Group=kidstube
+WorkingDirectory=/var/lib/kidstube
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+Environment=KIDSTUBE_DB=/var/lib/kidstube/kidstube.db
+Environment=KIDSTUBE_PORT=8080
+EnvironmentFile=/etc/kidstube/secrets.env
+ExecStart=/opt/kidstube/server/.venv/bin/kidstube-server web
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

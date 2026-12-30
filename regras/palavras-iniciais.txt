@@ -46,3 +46,14 @@ re:\bshit(s|ty|head)?\b
 re:\bbitch\w*
 re:\bdickhead\b
 re:\bnigg\w*
+
+# --- Ofensas leves (escolha do usuário, 2026-12-30) ---
+re:\bidiotas?\b
+re:\bburr(o|a|os|as|inho|inha|ice)\b
+
+# --- Violência (escolha do usuário, 2026-12-30) ---
+# "mata" sozinho fica de fora: é também floresta (Mata Atlântica).
+re:\bmat(ar|ou|ando|aram|ei|amos|em)\b
+re:\bmortes?\b
+re:\bsangue(s)?\b
+re:\bsangrent(o|a|os|as)\b

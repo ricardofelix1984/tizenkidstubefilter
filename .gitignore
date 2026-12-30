@@ -10,3 +10,5 @@ package-lock.json
 .venv/
 __pycache__/
 # dist/ NÃO é ignorado: o TizenBrew carrega dist/ pelo jsDelivr a partir do GitHub
+server/.venv/
+server/data/

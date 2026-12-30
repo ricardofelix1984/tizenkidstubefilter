@@ -13,6 +13,32 @@ const corsOptions = {
 
 app.use(cors(corsOptions));
 
+// --- KidsTubeFilter: ponte para o servidor de regras na rede local --------------------
+// A página do YouTube é https e não pode chamar http da LAN; o serviço (na TV) pode.
+const KIDS_SERVER = 'http://192.168.0.61:8080';
+const http = require('http');
+
+function kidsProxy(method, path, body, res) {
+    const url = new URL(KIDS_SERVER + path);
+    const req = http.request({
+        hostname: url.hostname, port: url.port || 80, path: url.pathname, method,
+        headers: body ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) } : {},
+        timeout: 8000,
+    }, (up) => {
+        let data = '';
+        up.on('data', (chunk) => { data += chunk; });
+        up.on('end', () => { res.status(up.statusCode || 502).type('application/json').send(data); });
+    });
+    req.on('timeout', () => req.destroy(new Error('timeout')));
+    req.on('error', (e) => { if (!res.headersSent) res.status(502).json({ ok: false, error: String(e.message || e) }); });
+    if (body) req.write(body);
+    req.end();
+}
+
+app.get('/kids/config', (req, res) => kidsProxy('GET', '/api/config', null, res));
+app.post('/kids/event', express.text({ type: '*/*', limit: '64kb' }), (req, res) => kidsProxy('POST', '/api/events', typeof req.body === 'string' ? req.body : JSON.stringify(req.body || {}), res));
+// -------------------------------------------------------------------------------------
+
 const PORT = global.isTizenTube ? 8095 : 8085;
 const apps = {
     "YouTube": {
@@ -32,8 +58,9 @@ const apps = {
                     [
                         new tizen.ApplicationControlData("module", [JSON.stringify(
                             {
-                                moduleName: '@foxreis/tizentube',
-                                moduleType: 'npm',
+                                // KidsTubeFilter: o cast abre o KidsTube (com filtro), não o TizenTube original
+                                moduleName: 'ricardofelix1984/tizenkidstubefilter',
+                                moduleType: 'gh',
                                 args: launchData
                             }
                         )])
