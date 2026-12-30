@@ -82,11 +82,27 @@ function hideProfiles() {
   overlay = null;
 }
 
+const HANDOFF_KEY = 'kidstube-handoff';
+const HANDOFF_MS = 60 * 1000;
+
+// Perfil escolhido logo antes da recarga (uso único, expira em HANDOFF_MS).
+function takeHandoff() {
+  let data = null;
+  try {
+    data = JSON.parse(window.localStorage[HANDOFF_KEY] || 'null');
+    delete window.localStorage[HANDOFF_KEY];
+  } catch (e) { data = null; }
+  if (!data || typeof data.at !== 'number' || Date.now() - data.at > HANDOFF_MS || Date.now() < data.at) return null;
+  return profilesList().find((p) => p.id === data.id) || null;
+}
+
 function choose(profile) {
   setProfile(profile);
   // Shorts só para o Adulto
   configWrite('enableShorts', profile.kind === 'adult');
   hideProfiles();
+  // a recarga abaixo zera o estado da página: guarda a escolha por alguns segundos para o start() reaplicar
+  try { window.localStorage[HANDOFF_KEY] = JSON.stringify({ id: profile.id, at: Date.now() }); } catch (e) { /* sem storage */ }
   // recarrega a tela inicial para aplicar o filtro ao que já estava carregado
   if (location.hash !== '#/') location.hash = '#/';
   else location.reload();
@@ -179,6 +195,14 @@ setInterval(() => {
 onStateChange(() => overlay && render());
 
 function start() {
+  const handed = takeHandoff();
+  if (handed) {
+    // volta da recarga feita pelo choose(): mantém o perfil, sem nova tela
+    setProfile(handed);
+    configWrite('enableShorts', handed.kind === 'adult');
+    lastInput = Date.now();
+    return;
+  }
   // Shorts desligados até alguém escolher o Adulto
   configWrite('enableShorts', false);
   showProfiles();
