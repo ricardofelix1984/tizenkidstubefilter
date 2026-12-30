@@ -1,11 +1,11 @@
-"""SQLite: perfis, regras (comuns e por perfil), canais bloqueados, ajustes e eventos."""
+"""SQLite: perfis, regras (comuns e por perfil), canais bloqueados, tempo de tela, ajustes e eventos."""
 
 from __future__ import annotations
 
 import hashlib
 import secrets
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 SCHEMA = """
@@ -52,12 +52,33 @@ CREATE TABLE IF NOT EXISTS events (
     evidence TEXT,
     place    TEXT
 );
+-- tempo de tela por criança e dia da semana (0 = segunda … 6 = domingo); sem linha = padrão
+CREATE TABLE IF NOT EXISTS screen_rules (
+    profile_id    INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+    weekday       INTEGER NOT NULL CHECK (weekday BETWEEN 0 AND 6),
+    start         TEXT NOT NULL,           -- HH:MM
+    end           TEXT NOT NULL,           -- HH:MM (24:00 = fim do dia)
+    limit_minutes INTEGER,                 -- NULL = sem limite diário
+    PRIMARY KEY (profile_id, weekday)
+);
+-- uso por dia (data local do servidor) + minutos extras dados pelos pais
+CREATE TABLE IF NOT EXISTS usage (
+    profile_id    INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+    day           TEXT NOT NULL,           -- AAAA-MM-DD
+    seconds       INTEGER NOT NULL DEFAULT 0,
+    bonus_minutes INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (profile_id, day)
+);
 """
+
+WEEKDAYS = ["Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado", "Domingo"]
+DEFAULT_WINDOW = ("06:00", "24:00")
 
 DEFAULT_SETTINGS = {
     "redirect_video_id": "LGoWms_eOJE",
     "inactivity_minutes": "30",
     "version": "1",
+    "timezone": "America/Sao_Paulo",
 }
 
 
@@ -72,7 +93,7 @@ ARROWS = {
 
 
 def normalize_sequence(text: str) -> str:
-    """'cima cima baixo…' ou '↑↑↓↓←→' → 'UUDD…' (U/D/L/R = cima/baixo/esquerda/direita)."""
+    """'direita baixo…' ou '→↓←↑' → 'RDLU…' (U/D/L/R = cima/baixo/esquerda/direita)."""
     raw = text.strip().lower()
     for arrow in "↑↓←→":
         raw = raw.replace(arrow, f" {arrow} ")
@@ -85,6 +106,22 @@ def normalize_sequence(text: str) -> str:
     if not 4 <= len(out) <= 12:
         raise ValueError("a sequência deve ter de 4 a 12 setas")
     return "".join(out)
+
+
+def parse_hhmm(text: str) -> int:
+    """'06:30' → minutos desde 00:00 (aceita 24:00)."""
+    text = text.strip()
+    parts = text.split(":")
+    if len(parts) != 2 or not all(p.isdigit() for p in parts):
+        raise ValueError(f"horário inválido: {text!r} (use HH:MM)")
+    h, m = int(parts[0]), int(parts[1])
+    if not (0 <= h <= 24 and 0 <= m < 60) or (h == 24 and m):
+        raise ValueError(f"horário inválido: {text!r}")
+    return h * 60 + m
+
+
+def fmt_hhmm(minutes: int) -> str:
+    return f"{minutes // 60:02d}:{minutes % 60:02d}"
 
 
 def hash_pin(pin: str, salt: str) -> str:
@@ -260,6 +297,90 @@ class Database:
     def events(self, limit: int = 200) -> list[sqlite3.Row]:
         return list(self.conn.execute("SELECT * FROM events ORDER BY id DESC LIMIT ?", (limit,)))
 
+    # --- tempo de tela -----------------------------------------------------
+    def local_now(self) -> datetime:
+        try:
+            from zoneinfo import ZoneInfo
+            return datetime.now(ZoneInfo(self.setting("timezone") or "America/Sao_Paulo"))
+        except Exception:  # sem tzdata: horário de Brasília fixo
+            return datetime.now(timezone(timedelta(hours=-3)))
+
+    def screen_rule(self, profile_id: int, weekday: int) -> dict:
+        row = self.conn.execute(
+            "SELECT * FROM screen_rules WHERE profile_id = ? AND weekday = ?", (profile_id, weekday)
+        ).fetchone()
+        if not row:
+            return {"start": DEFAULT_WINDOW[0], "end": DEFAULT_WINDOW[1], "limit": None}
+        return {"start": row["start"], "end": row["end"], "limit": row["limit_minutes"]}
+
+    def set_screen_rule(self, profile_id: int, weekday: int, start: str, end: str, limit: int | None) -> None:
+        s_min, e_min = parse_hhmm(start), parse_hhmm(end)
+        if e_min <= s_min:
+            raise ValueError(f"{WEEKDAYS[weekday]}: o fim ({end}) precisa ser depois do início ({start})")
+        if limit is not None and not 0 <= limit <= 24 * 60:
+            raise ValueError(f"{WEEKDAYS[weekday]}: limite entre 0 e 1440 minutos")
+        with self.conn:
+            self.conn.execute(
+                "INSERT INTO screen_rules(profile_id, weekday, start, end, limit_minutes) VALUES (?, ?, ?, ?, ?)"
+                " ON CONFLICT(profile_id, weekday) DO UPDATE SET start = excluded.start, end = excluded.end,"
+                " limit_minutes = excluded.limit_minutes",
+                (profile_id, weekday, fmt_hhmm(s_min), fmt_hhmm(e_min), limit),
+            )
+        self.bump()
+
+    def _usage_row(self, profile_id: int, day: str) -> tuple[int, int]:
+        row = self.conn.execute(
+            "SELECT seconds, bonus_minutes FROM usage WHERE profile_id = ? AND day = ?", (profile_id, day)
+        ).fetchone()
+        return (row[0], row[1]) if row else (0, 0)
+
+    def add_usage(self, profile_id: int, seconds: int, at: datetime | None = None) -> None:
+        seconds = max(0, min(int(seconds), 180))  # um aviso da TV cobre no máximo 3 min
+        if not seconds:
+            return
+        day = (at or self.local_now()).date().isoformat()
+        with self.conn:
+            self.conn.execute(
+                "INSERT INTO usage(profile_id, day, seconds) VALUES (?, ?, ?)"
+                " ON CONFLICT(profile_id, day) DO UPDATE SET seconds = seconds + excluded.seconds",
+                (profile_id, day, seconds),
+            )
+
+    def add_bonus(self, profile_id: int, minutes: int, at: datetime | None = None) -> None:
+        day = (at or self.local_now()).date().isoformat()
+        with self.conn:
+            self.conn.execute(
+                "INSERT INTO usage(profile_id, day, bonus_minutes) VALUES (?, ?, ?)"
+                " ON CONFLICT(profile_id, day) DO UPDATE SET bonus_minutes = bonus_minutes + excluded.bonus_minutes",
+                (profile_id, day, int(minutes)),
+            )
+
+    def reset_usage(self, profile_id: int, at: datetime | None = None) -> None:
+        day = (at or self.local_now()).date().isoformat()
+        with self.conn:
+            self.conn.execute("DELETE FROM usage WHERE profile_id = ? AND day = ?", (profile_id, day))
+
+    def screen_status(self, profile_id: int, at: datetime | None = None) -> dict:
+        """Situação de agora para um perfil de criança: pode assistir? quanto falta?"""
+        at = at or self.local_now()
+        rule = self.screen_rule(profile_id, at.weekday())
+        seconds, bonus = self._usage_row(profile_id, at.date().isoformat())
+        used = seconds // 60
+        minute = at.hour * 60 + at.minute
+        s_min, e_min = parse_hhmm(rule["start"]), parse_hhmm(rule["end"])
+        limit = None if rule["limit"] is None else rule["limit"] + bonus
+        to_window_end = e_min - minute
+        remaining = to_window_end if limit is None else min(to_window_end, limit - used)
+        status = {
+            "allowed": True, "reason": None, "usedMinutes": used, "limitMinutes": limit,
+            "remainingMinutes": max(0, remaining), "window": f"{rule['start']}–{rule['end']}",
+        }
+        if not s_min <= minute < e_min:
+            status.update(allowed=False, reason="Fora do horário", remainingMinutes=0)
+        elif limit is not None and used >= limit:
+            status.update(allowed=False, reason="Tempo de hoje esgotado", remainingMinutes=0)
+        return status
+
     # --- configuração para a TV --------------------------------------------
     def tv_config(self) -> dict:
         common_rules = [{"pattern": r["pattern"], "regex": bool(r["is_regex"])} for r in self.rules(None)]
@@ -279,6 +400,7 @@ class Database:
                 ],
                 "channels": common_channels + [c["value"] for c in self.channels(p["id"])],
                 "allowedVideos": common_allowed + [a["video_id"] for a in self.allowed_videos(p["id"])],
+                "screen": self.screen_status(p["id"]),
             })
         return {
             "version": int(self.setting("version", "1")),

@@ -8,6 +8,7 @@ Filtro parental **dentro do YouTube da TV Samsung QN90B**: um módulo do [TizenB
 - **Bloqueio por título, descrição e legenda escrita.** Só legendas manuais contam; as automáticas (ASR) são ignoradas.
 - **Sem Shorts.**
 - **Perfil Adulto com PIN**, que desliga o filtro para navegar livremente.
+- **Tempo de tela por criança e dia da semana** (horário permitido + limite diário). Esgotado ou fora do horário, só toca o vídeo de bloqueio.
 
 ## Arquitetura (proposta)
 - **Módulo na TV (JS)**:
@@ -26,7 +27,8 @@ Filtro parental **dentro do YouTube da TV Samsung QN90B**: um módulo do [TizenB
 - `mods/features/kidsState.js`: regras vindas do servidor pelo serviço local (`http://localhost:8085/kids/*`), com cópia no `localStorage`; perfil ativo; envio de eventos.
 - `mods/features/kidsHook.js`: envolve o `JSON.parse` depois do TizenTube. Remove os cards bloqueados; no player bloqueado, registra o evento e abre o vídeo de substituição. Confere as legendas manuais (não-ASR) no play.
 - `mods/ui/kidsProfiles.js`: tela de perfis, com teclado na tela para o PIN do Adulto. Aparece ao abrir e após inatividade. Trava os botões vermelho e verde (menus do TizenTube) para crianças. Shorts só para o Adulto.
-- `service/service.js`: ponte `/kids/config` e `/kids/event` para o servidor de regras, porque a página https não pode chamar http da rede local. O cast do celular abre o KidsTube, não o TizenTube original.
+- Tempo de tela: a TV avisa o servidor a cada minuto de uso (`/kids/usage`) e o servidor decide pelo relógio dele (horário por dia, limite, minutos extras). Painel em `/tempo`; no Telegram, `/tempo` e `/mais @Nome 30`.
+- `service/service.js`: ponte `/kids/config`, `/kids/event` e `/kids/usage` para o servidor de regras, porque a página https não pode chamar http da rede local. O cast do celular abre o KidsTube, não o TizenTube original.
 - Shorts desligados por padrão (`enableShorts: false` em `mods/config.js`).
 - Build: `npm run build` (gera `dist/userScript.js` e `dist/service.js`). Testes: `npm test`.
 - **`dist/` é versionado**, porque o TizenBrew carrega o módulo do GitHub público pelo jsDelivr (`gh/ricardofelix1984/tizenkidstubefilter`). O GitLab é o repositório principal. Para publicar a `main` no GitHub, rode `scripts/publicar-github.sh`. O token fica no `.secrets.env`. O script envia só uma foto da árvore atual, sem o histórico do GitLab, recusa publicar se encontrar dado pessoal e limpa o cache do jsDelivr.

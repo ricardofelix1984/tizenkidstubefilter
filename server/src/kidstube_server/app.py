@@ -12,7 +12,7 @@ from fastapi import BackgroundTasks, Depends, FastAPI, Form, HTTPException, Requ
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 
-from .db import Database
+from .db import WEEKDAYS, Database
 
 log = logging.getLogger(__name__)
 Notifier = Callable[[dict], None]
@@ -21,7 +21,7 @@ STYLE = """
 body{font-family:system-ui,sans-serif;max-width:980px;margin:2rem auto;padding:0 1rem;color:#222}
 h1{font-size:1.4rem} h2{font-size:1.1rem;margin-top:2rem}
 table{border-collapse:collapse;width:100%} td,th{border-bottom:1px solid #ddd;padding:.4rem;text-align:left;vertical-align:top}
-form.inline{display:inline} input[type=text],input[type=password]{padding:.3rem;width:50%} button{padding:.3rem .7rem;cursor:pointer}
+form.inline{display:inline} input[type=text],input[type=password]{padding:.3rem;width:50%} input.short{width:5rem} button{padding:.3rem .7rem;cursor:pointer}
 nav a{margin-right:1rem} .muted{color:#777;font-size:.9em} .err{color:#b00} .ok{color:#070}
 code{background:#f3f3f3;padding:0 .2rem}
 """
@@ -33,7 +33,7 @@ def _page(title: str, body: str, msg: str = "", err: str = "") -> HTMLResponse:
         "<!doctype html><html lang=pt-BR><head><meta charset=utf-8>"
         "<meta name=viewport content='width=device-width,initial-scale=1'>"
         f"<title>{escape(title)} · KidsTube</title><style>{STYLE}</style></head><body>"
-        "<nav><a href='/'>Perfis e ajustes</a><a href='/regras'>Lista comum</a><a href='/bloqueios'>Bloqueios</a></nav>"
+        "<nav><a href='/'>Perfis e ajustes</a><a href='/regras'>Lista comum</a><a href='/tempo'>Tempo de tela</a><a href='/bloqueios'>Bloqueios</a></nav>"
         f"<h1>{escape(title)}</h1>{note}{body}</body></html>"
     )
 
@@ -70,6 +70,20 @@ def create_app(db: Database, panel_password: str, notify: Notifier | None = None
         tasks.add_task(notify, {**fields, "id": event_id})
         return {"ok": True, "id": event_id}
 
+    @app.post("/api/usage")
+    async def usage(request: Request):
+        """A TV avisa a cada minuto de uso de um perfil de criança e recebe a situação atual."""
+        data = await request.json()
+        try:
+            pid, seconds = int(data.get("profileId")), int(data.get("seconds") or 0)
+        except (TypeError, ValueError):
+            raise HTTPException(400, "profileId e seconds são obrigatórios")
+        prof = db.profile(pid)
+        if not prof or prof["kind"] != "child":
+            raise HTTPException(404, "perfil de criança não encontrado")
+        db.add_usage(pid, seconds)
+        return db.screen_status(pid)
+
     # --- painel -------------------------------------------------------------
     parent = [Depends(require_parent)]
 
@@ -88,7 +102,7 @@ def create_app(db: Database, panel_password: str, notify: Notifier | None = None
 <select name=kind><option value=child>Criança</option><option value=adult>Adulto</option></select> <button>Adicionar</button></form>
 <h2>PIN do Adulto ({has_pin})</h2>
 <p class=muted>Sequência de 4 a 12 setas do direcional do controle. Escreva as direções (cima, baixo, esquerda, direita) ou use ↑↓←→.</p>
-<form method=post action='/pin'><input type=password name=pin placeholder='ex.: cima cima baixo baixo' required autocomplete=off> <button>Salvar PIN</button></form>
+<form method=post action='/pin'><input type=password name=pin placeholder='ex.: direita baixo esquerda cima' required autocomplete=off> <button>Salvar PIN</button></form>
 <h2>Vídeo que toca no lugar de um proibido</h2>
 <form method=post action='/ajustes'><input type=text name=redirect value='{escape(rid, quote=True)}'>
 <p class=muted>Id ou link do YouTube. Atual: <a href='https://youtu.be/{escape(rid)}' target=_blank rel=noopener>youtu.be/{escape(rid)}</a></p>
@@ -206,6 +220,82 @@ def create_app(db: Database, panel_password: str, notify: Notifier | None = None
     def disallow(row_id: int, perfil: int | None = None):
         db.disallow_video(row_id)
         return _back(f"/regras{'?perfil=' + str(perfil) if perfil else ''}", msg="vídeo removido dos liberados")
+
+    def _child_or_none(pid: int):
+        prof = db.profile(pid)
+        return prof if prof and prof["kind"] == "child" else None
+
+    @app.get("/tempo", response_class=HTMLResponse, dependencies=parent)
+    def screen_time(msg: str = "", err: str = ""):
+        today = db.local_now().weekday()
+        parts = ["<p class=muted>Horário em que pode assistir e limite de minutos por dia (vazio = sem limite). "
+                 "Fora do horário ou com o tempo esgotado, a TV volta para a tela de perfis e o perfil fica travado. "
+                 "O tempo conta enquanto o perfil está em uso na TV (vídeo tocando ou navegando).</p>"]
+        for p in db.profiles():
+            if p["kind"] != "child":
+                continue
+            st = db.screen_status(p["id"])
+            limit_txt = "sem limite" if st["limitMinutes"] is None else f"{st['limitMinutes']} min"
+            state = ("<span class=ok>pode assistir</span>, faltam " + str(st["remainingMinutes"]) + " min"
+                     if st["allowed"] else f"<span class=err>{escape(st['reason'])}</span>")
+            rows = ""
+            for d in range(7):
+                r = db.screen_rule(p["id"], d)
+                lim = "" if r["limit"] is None else str(r["limit"])
+                bold = " style='font-weight:600'" if d == today else ""
+                rows += (f"<tr><td{bold}>{WEEKDAYS[d]}</td>"
+                         f"<td><input class=short type=text name=start{d} value='{escape(r['start'], quote=True)}'></td>"
+                         f"<td><input class=short type=text name=end{d} value='{escape(r['end'], quote=True)}'></td>"
+                         f"<td><input class=short type=text name=limit{d} value='{lim}' placeholder='—'> min</td></tr>")
+            pid = p["id"]
+            parts.append(f"""
+<h2>{escape(p['name'])}</h2>
+<p>Hoje: usou <b>{st['usedMinutes']} min</b> de {limit_txt} · horário {escape(st['window'])} · {state}</p>
+<form class=inline method=post action='/tempo/{pid}/extra'><input type=hidden name=minutes value=30><button>+30 min hoje</button></form>
+<form class=inline method=post action='/tempo/{pid}/zerar'><button>Zerar uso de hoje</button></form>
+<form method=post action='/tempo/{pid}'>
+<table><tr><th>Dia</th><th>Início</th><th>Fim</th><th>Limite</th></tr>{rows}</table>
+<p><button>Salvar horários de {escape(p['name'])}</button></p></form>""")
+        return _page("Tempo de tela", "".join(parts), msg, err)
+
+    @app.post("/tempo/{pid}", dependencies=parent)
+    async def save_screen_time(pid: int, request: Request):
+        prof = _child_or_none(pid)
+        if not prof:
+            return _back("/tempo", err="perfil inválido")
+        form = await request.form()
+        try:
+            rules = []
+            for d in range(7):
+                lim = str(form.get(f"limit{d}", "")).strip()
+                if lim and not lim.isdigit():
+                    raise ValueError(f"{WEEKDAYS[d]}: limite deve ser um número de minutos")
+                rules.append((d, str(form.get(f"start{d}", "")), str(form.get(f"end{d}", "")), int(lim) if lim else None))
+            from .db import parse_hhmm
+            for d, start, end, lim in rules:  # valida tudo antes de gravar
+                if parse_hhmm(end) <= parse_hhmm(start):
+                    raise ValueError(f"{WEEKDAYS[d]}: o fim precisa ser depois do início")
+        except ValueError as exc:
+            return _back("/tempo", err=str(exc))
+        for d, start, end, lim in rules:
+            db.set_screen_rule(pid, d, start, end, lim)
+        return _back("/tempo", msg=f"horários de {prof['name']} salvos")
+
+    @app.post("/tempo/{pid}/extra", dependencies=parent)
+    def extra_time(pid: int, minutes: int = Form(30)):
+        prof = _child_or_none(pid)
+        if not prof or not 1 <= minutes <= 600:
+            return _back("/tempo", err="perfil ou minutos inválidos")
+        db.add_bonus(pid, minutes)
+        return _back("/tempo", msg=f"+{minutes} min hoje para {prof['name']}")
+
+    @app.post("/tempo/{pid}/zerar", dependencies=parent)
+    def reset_time(pid: int):
+        prof = _child_or_none(pid)
+        if not prof:
+            return _back("/tempo", err="perfil inválido")
+        db.reset_usage(pid)
+        return _back("/tempo", msg=f"uso de hoje de {prof['name']} zerado")
 
     @app.post("/bloqueios/{event_id}/{acao}", dependencies=parent)
     def event_action(event_id: int, acao: str):

@@ -2,10 +2,12 @@
 //
 // Aparece ao abrir o app e após inatividade. Enquanto aberta, captura todas as teclas.
 // Perfil de criança: Shorts desligados e menus do TizenTube (botões vermelho/verde) travados.
+// Tempo de tela: a cada minuto de uso avisa o servidor; esgotado/fora do horário → só o vídeo de bloqueio.
 
 import sha256 from '../tiny-sha256.js';
 import { configWrite } from '../config.js';
-import { getState, onStateChange, refreshConfig, setProfile } from '../features/kidsState.js';
+import { getState, onStateChange, refreshConfig, sendUsage, setProfile } from '../features/kidsState.js';
+import { playRedirect } from '../features/kidsHook.js';
 
 const KEY = { LEFT: 37, UP: 38, RIGHT: 39, DOWN: 40, ENTER: 13, BACK: 10009, ESC: 27, BACKSPACE: 8, RED: 403, GREEN: 404 };
 const COLORS = ['#e53935', '#8e24aa', '#1e88e5', '#43a047', '#fb8c00', '#00897b'];
@@ -48,6 +50,9 @@ function render() {
         'display:flex;align-items:center;justify-content:center;font-size:9vh;font-weight:700', p.kind === 'adult' ? '🔒' : p.name.charAt(0).toUpperCase());
       card.appendChild(avatar);
       card.appendChild(el('div', 'font-size:3.5vh', p.name));
+      if (p.kind === 'child' && p.screen && p.screen.allowed === false) {
+        card.appendChild(el('div', 'font-size:2.2vh;color:#ffb74d', `⏱ ${p.screen.reason}`));
+      }
       row.appendChild(card);
     });
     box.appendChild(row);
@@ -192,7 +197,48 @@ setInterval(() => {
   if (profile?.kind === 'adult' || !playing) showProfiles();
 }, 30 * 1000);
 
-onStateChange(() => overlay && render());
+// Tempo de tela (perfil de criança): conta o minuto se o app está visível e em uso
+// (vídeo tocando ou tecla nos últimos 2 min). Com o tempo esgotado manda 0 s, só para saber
+// se os pais liberaram mais tempo, e mantém o vídeo de bloqueio na tela.
+const USAGE_TICK = 60 * 1000;
+let warned = null;
+
+function toast(text) {
+  const t = el('div', 'position:fixed;top:5vh;right:4vw;z-index:2147483646;background:rgba(20,20,20,.92);color:#fff;' +
+    'font:3vh Roboto,Arial,sans-serif;padding:2vh 3vw;border-radius:1.5vh;border:.4vh solid #ffb74d', text);
+  document.body.appendChild(t);
+  setTimeout(() => t.remove(), 10 * 1000);
+}
+
+function videoPlaying() {
+  const v = document.querySelector('video');
+  return Boolean(v && !v.paused && !v.ended);
+}
+
+setInterval(async () => {
+  const { profile, policy } = getState();
+  if (!profile || profile.kind !== 'child' || overlay || document.hidden) return;
+  const active = videoPlaying() || Date.now() - lastInput < 2 * 60 * 1000;
+  const screen = await sendUsage(policy?.timeUp || !active ? 0 : USAGE_TICK / 1000);
+  if (!screen) return;
+  if (screen.allowed && screen.remainingMinutes <= 5 && warned !== profile.id) {
+    warned = profile.id;
+    toast(`⏱ Faltam ${screen.remainingMinutes} min de YouTube hoje`);
+  }
+  if (screen.allowed && screen.remainingMinutes > 5 && warned === profile.id) warned = null;
+  if (getState().policy?.timeUp && !videoPlaying()) playRedirect(); // repete o vídeo de bloqueio
+}, USAGE_TICK);
+
+let wasTimeUp = false;
+onStateChange((st) => {
+  if (overlay) render();
+  const timeUp = Boolean(st.policy?.timeUp);
+  if (timeUp && !wasTimeUp) {
+    console.info('[KidsTubeFilter] tempo de tela:', st.policy.timeUp);
+    playRedirect();
+  }
+  wasTimeUp = timeUp;
+});
 
 function start() {
   const handed = takeHandoff();

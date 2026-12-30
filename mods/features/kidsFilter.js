@@ -154,6 +154,24 @@ export function blockPlayer(r, policy) {
   return { videoId: details.videoId, title: details.title, channel: details.author, ...v };
 }
 
+// Tempo de tela esgotado / fora do horário: só o vídeo de bloqueio pode tocar.
+export function blockForTime(r, keepId, reason) {
+  const details = r?.videoDetails;
+  if (!details || !r.playabilityStatus || details.videoId === keepId) return false;
+  r.playabilityStatus = {
+    status: 'ERROR',
+    reason: reason || 'Tempo esgotado',
+    errorScreen: {
+      playerErrorMessageRenderer: {
+        reason: { simpleText: reason || 'Tempo esgotado' },
+        subreason: { simpleText: 'Por hoje é só!' },
+      },
+    },
+  };
+  r.streamingData = undefined;
+  return true;
+}
+
 // Legendas escritas por pessoas (ignora as automáticas, kind "asr").
 export function manualCaptionTracks(r) {
   const tracks = r?.captions?.playerCaptionsTracklistRenderer?.captionTracks || [];

@@ -2,7 +2,7 @@
 // Importar DEPOIS de adblock.js (envolve o JSON.parse do TizenTube).
 
 import resolveCommand from '../resolveCommand.js';
-import { blockPlayer, filterTree, findMatch, manualCaptionTracks, vttToText } from './kidsFilter.js';
+import { blockForTime, blockPlayer, filterTree, findMatch, manualCaptionTracks, vttToText } from './kidsFilter.js';
 import { getState, sendEvent } from './kidsState.js';
 
 let lastRedirect = 0;
@@ -63,6 +63,11 @@ function processResponse(r) {
   if (!r || typeof r !== 'object') return;
   const { policy } = getState();
   if (!policy) return; // perfil Adulto: sem filtro
+  if (policy.timeUp) {
+    // tempo esgotado: qualquer vídeo vira o vídeo de bloqueio (sem aviso no Telegram)
+    if (blockForTime(r, policy.redirectVideoId, policy.timeUp)) playRedirect();
+    return;
+  }
   const blocked = blockPlayer(r, policy);
   if (blocked) {
     console.info('[KidsTubeFilter] reprodução bloqueada:', blocked.reason, blocked.evidence);

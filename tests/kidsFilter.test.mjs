@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { buildPolicy, compileRules, findMatch, filterTree, blockPlayer, manualCaptionTracks, normalize, vttToText } from '../mods/features/kidsFilter.js';
+import { buildPolicy, compileRules, findMatch, filterTree, blockForTime, blockPlayer, manualCaptionTracks, normalize, vttToText } from '../mods/features/kidsFilter.js';
 
 const tile = (title, channel = 'Canal', id = 'aaaaaaaaaaa') => ({
   tileRenderer: { contentId: id, metadata: { tileMetadataRenderer: { title: { simpleText: title }, lines: [{ lineRenderer: { items: [{ lineItemRenderer: { text: { runs: [{ text: channel }] } } }] } }] } } },
@@ -71,4 +71,15 @@ test('lista herdada compila em JS e mantém os falsos positivos de fora', () => 
   assert.equal(rules.length, 40);
   for (const t of ['que PORRA é essa', 'foda-se', 'Filho da Puta', 'seu cuzão', 'fdp', 'seu idiota', 'vou te matar', 'muito sangue']) assert.ok(findMatch(rules, t), t);
   for (const t of ['o veado correu', 'a abelha pica', 'shitake', 'cacetinho', 'Mata Atlântica', 'matemática', 'mortadela']) assert.equal(findMatch(rules, t), null, t);
+});
+
+test('tempo esgotado: bloqueia qualquer vídeo, menos o de bloqueio', () => {
+  const other = { playabilityStatus: { status: 'OK' }, streamingData: {}, videoDetails: { videoId: 'abc', title: 'desenho' } };
+  assert.equal(blockForTime(other, 'LGoWms_eOJE', 'Fora do horário'), true);
+  assert.equal(other.playabilityStatus.status, 'ERROR');
+  assert.equal(other.streamingData, undefined);
+  const redirect = { playabilityStatus: { status: 'OK' }, videoDetails: { videoId: 'LGoWms_eOJE' } };
+  assert.equal(blockForTime(redirect, 'LGoWms_eOJE'), false);
+  assert.equal(redirect.playabilityStatus.status, 'OK');
+  assert.equal(blockForTime({ contents: {} }, 'LGoWms_eOJE'), false);
 });

@@ -26,7 +26,9 @@ HELP = """Comandos do KidsTube:
 /liberarcanal Nome do Canal — desbloqueia o canal
 /liberar <link ou id do vídeo> — libera um vídeo mesmo que case com regra
 /lista — mostra a lista comum (ou /lista @Nome)
-/bloqueios — últimos bloqueios"""
+/bloqueios — últimos bloqueios
+/tempo — tempo de tela de hoje de cada filho
+/mais @Nome 30 — dá 30 minutos extras hoje"""
 
 VIDEO_ID_RE = re.compile(r"(?:v=|youtu\.be/|/shorts/|/live/|/embed/)?([A-Za-z0-9_-]{11})(?:[?&#].*)?$")
 
@@ -105,6 +107,27 @@ def handle_command(db: Database, text: str) -> str:
         if not evs:
             return "nenhum bloqueio registrado"
         return "\n".join(f"{e['ts'][5:16].replace('T', ' ')} · {e['profile'] or '?'} · {e['title'] or e['video_id']} ({e['reason']})" for e in evs)
+
+    if cmd == "/tempo":
+        lines = []
+        for p in db.profiles():
+            if p["kind"] != "child":
+                continue
+            st = db.screen_status(p["id"])
+            limit = "sem limite" if st["limitMinutes"] is None else f"{st['limitMinutes']} min"
+            state = f"faltam {st['remainingMinutes']} min" if st["allowed"] else st["reason"]
+            lines.append(f"{p['name']}: usou {st['usedMinutes']} min de {limit} · {st['window']} · {state}")
+        return "\n".join(lines) or "nenhum perfil de criança"
+
+    if cmd == "/mais":
+        pid, value, err = _split_profile(db, args)
+        if err:
+            return err
+        if not pid or not value.isdigit() or not 1 <= int(value) <= 600:
+            return "use: /mais @Nome 30"
+        db.add_bonus(pid, int(value))
+        st = db.screen_status(pid)
+        return f"⏱ +{value} min hoje para {db.profile(pid)['name']} (faltam {st['remainingMinutes']} min)"
 
     return "comando desconhecido. Veja /ajuda"
 

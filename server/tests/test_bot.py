@@ -62,3 +62,13 @@ def test_video_id_e_texto_do_aviso():
     assert video_id_from("dQw4w9WgXcQ") == "dQw4w9WgXcQ"
     assert video_id_from("nada") is None
     assert "youtu.be/abc" in alert_text({"video_id": "abc", "title": "x"})
+
+
+def test_bot_tempo_e_mais():
+    from kidstube_server.db import Database
+    from kidstube_server.telegram import handle_command
+    d = Database(":memory:")
+    d.add_profile("Ana", "child")
+    assert handle_command(d, "/tempo").startswith("Ana: usou 0 min de sem limite")
+    assert "use:" in handle_command(d, "/mais 30")
+    assert "+30 min" in handle_command(d, "/mais @Ana 30")
