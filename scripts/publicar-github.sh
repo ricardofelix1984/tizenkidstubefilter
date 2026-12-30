@@ -42,14 +42,26 @@ if [ -n "$REMOTE_HEAD" ]; then
 fi
 git add -A
 if git rev-parse -q --verify HEAD >/dev/null && git diff --cached --quiet; then
-  echo "nada novo para publicar"; exit 0
+  echo "nada novo para publicar"
+else
+  git commit -qm "Publicação $(date +%F) (fonte $SRC)"
+  gitgh push -q "$REMOTE" main:main
 fi
-git commit -qm "Publicação $(date +%F) (fonte $SRC)"
-gitgh push -q "$REMOTE" main:main
+# Tag com a versão do package.json: com tags, o jsDelivr (gh/usuario/repo sem versão, como o TizenBrew usa)
+# serve a tag semver mais alta; só pelo branch ele pode ficar horas preso num commit antigo.
+VERSION=$(sed -n 's/^ *"version": *"\([0-9.]*\)".*/\1/p' package.json | head -1)
+if [ -n "$VERSION" ] && ! gitgh ls-remote --exit-code --tags "$REMOTE" "refs/tags/v$VERSION" >/dev/null 2>&1; then
+  gitgh push -q "$REMOTE" "HEAD:refs/tags/v$VERSION"
+  echo "tag v$VERSION criada"
+elif [ -n "$VERSION" ]; then
+  echo "tag v$VERSION já existe (suba a versão no package.json para a TV pegar a mudança)"
+fi
 cd - >/dev/null
 
 # Limpa o cache do jsDelivr para a TV pegar a versão nova logo.
 for f in package.json dist/userScript.js dist/service.js; do
-  curl -4s -m20 -o /dev/null "https://purge.jsdelivr.net/gh/$GITHUB_USER/$GITHUB_REPO@main/$f" || true
+  for ref in "" "@latest" "@main"; do
+    curl -4s -m20 -o /dev/null "https://purge.jsdelivr.net/gh/$GITHUB_USER/$GITHUB_REPO$ref/$f" || true
+  done
 done
 echo "✓ publicado $SRC ($FORMAT) em https://github.com/$GITHUB_USER/$GITHUB_REPO (jsDelivr purgado)"
