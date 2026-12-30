@@ -1,0 +1,48 @@
+# Lista inicial de palavras bloqueadas (revisar antes de importar).
+# Uma regra por linha. "re:" = expressão regular. "#" = comentário.
+# O texto é comparado sem acentos e em minúsculas; palavras precisam casar inteiras.
+# Em regex use só escapes minúsculos (\b, \w, \s): o texto é normalizado antes.
+
+# --- Palavrão falado (legenda automática do YouTube censura como "[ __ ]") ---
+re:\[\s*_{2,}\s*\]
+
+# --- Palavrões ---
+re:\bporra\w*
+re:\bcaralh\w*
+re:\bfod(a|er|ase|a se|ido|ida|idos|idas|eu|endo|ao)\b
+re:\bfoda-?se\b
+re:\bmerd(a|as|inha|inhas)\b
+re:\bbost(a|as)\b
+re:\bput(a|as|o|os|aria|ona)\b
+re:\bcu(s|zao|zoes|zinho)?\b
+re:\bcacet(e|es|ada)\b
+re:\bdesgra(ca|cado|cada|cados|cadas)\b
+re:\barrombad(o|a|os|as)\b
+re:\b(bu|bo)cet(a|as|inha)\b
+re:\bpiroc(a|as|ao)\b
+re:\bcaga(r|do|da|ndo|ou)\b
+
+# --- Abreviações comuns ---
+re:\b(fdp|pqp|vsf|vtnc|tnc|krl|crl|pnc|vtmnc|tmnc)\b
+re:\bfilh(o|a)s? da puta\b
+re:\bvai (se|te) foder\b
+re:\bvai tomar no\b
+
+# --- Ofensas ---
+re:\bviad(o|a|os|as|inho)\b
+re:\bbich(a|inha) louca\b
+re:\bescrot(o|a|os|as)\b
+re:\bvagabund(a|as)\b
+re:\bsafad(a|as)\b
+re:\bcorn(o|os|ao)\b
+re:\botari(o|a|os|as)\b
+re:\bbabac(a|as)\b
+re:\bretardad(o|a|os|as)\b
+
+# --- Inglês (títulos e legendas) ---
+re:\bfuck\w*
+re:\bmotherfuck\w*
+re:\bshit(s|ty|head)?\b
+re:\bbitch\w*
+re:\bdickhead\b
+re:\bnigg\w*

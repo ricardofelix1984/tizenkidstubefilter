@@ -1,0 +1,12 @@
+# Segredos
+.secrets.env
+*.env
+# Dependências e lixo de build
+node_modules/
+packets/
+*.wgt
+.sign
+package-lock.json
+.venv/
+__pycache__/
+# dist/ NÃO é ignorado: o TizenBrew carrega dist/ pelo jsDelivr a partir do GitHub

@@ -1,0 +1,29 @@
+{
+  "name": "kidstubefilter",
+  "appName": "KidsTube",
+  "version": "0.1.0",
+  "description": "Fork do TizenTube com filtro parental: sem Shorts, bloqueio por título e descrição (PoC).",
+  "packageType": "mods",
+  "websiteURL": "https://youtube.com/tv?additionalDataUrl=http%3A%2F%2Flocalhost%3A8085%2Fdial%2Fapps%2FYouTube",
+  "main": "dist/userScript.js",
+  "author": "Reis Can (TizenTube); fork KidsTubeFilter",
+  "serviceFile": "dist/service.js",
+  "keys": [
+    "MediaPlayPause",
+    "MediaPlay",
+    "MediaPause",
+    "MediaStop",
+    "MediaFastForward",
+    "MediaRewind",
+    "MediaTrackNext",
+    "MediaTrackPrevious"
+  ],
+  "repository": {
+    "url": "https://github.com/ricardofelix1984/tizenkidstubefilter"
+  },
+  "license": "GPL-3.0-only",
+  "scripts": {
+    "build": "cd mods && npm run build && cd ../service && npx rollup -c rollup.config.js",
+    "test": "node --test tests/kidsFilter.test.mjs"
+  }
+}
