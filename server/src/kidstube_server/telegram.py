@@ -13,7 +13,7 @@ import time
 
 import httpx
 
-from .db import Database
+from .db import WEEKDAYS, Database
 
 log = logging.getLogger(__name__)
 
@@ -28,7 +28,13 @@ HELP = """Comandos do KidsTube:
 /lista — mostra a lista comum (ou /lista @Nome)
 /bloqueios — últimos bloqueios
 /tempo — tempo de tela de hoje de cada filho
-/mais @Nome 30 — dá 30 minutos extras hoje"""
+/mais @Nome 30 — dá 30 minutos extras hoje (e desfaz o bloqueio do dia)
+/bloqueartempo @Nome — bloqueia o YouTube dele(a) pelo resto do dia
+/liberartempo @Nome — desfaz o bloqueio do dia
+/tempohist — tempo de tela dos últimos 7 dias (ou /tempohist @Nome 14)
+/historico — últimos vídeos assistidos, com botões para bloquear (ou /historico @Nome 20)
+/bloquearvideo <link> — bloqueia um vídeo pelo link (comum ou @perfil)
+/desbloquearvideo <link> — desfaz"""
 
 VIDEO_ID_RE = re.compile(r"(?:v=|youtu\.be/|/shorts/|/live/|/embed/)?([A-Za-z0-9_-]{11})(?:[?&#].*)?$")
 
@@ -129,11 +135,88 @@ def handle_command(db: Database, text: str) -> str:
         st = db.screen_status(pid)
         return f"⏱ +{value} min hoje para {db.profile(pid)['name']} (faltam {st['remainingMinutes']} min)"
 
+    if cmd in ("/bloqueartempo", "/liberartempo"):
+        pid, _, err = _split_profile(db, args)
+        if err:
+            return err
+        if not pid:
+            return f"use: {cmd} @Nome"
+        db.set_day_blocked(pid, cmd == "/bloqueartempo")
+        name = db.profile(pid)["name"]
+        if cmd == "/bloqueartempo":
+            return f"⛔ YouTube de {name} bloqueado pelo resto de hoje (só o vídeo de bloqueio). Desfazer: /liberartempo @{name}"
+        st = db.screen_status(pid)
+        state = f"faltam {st['remainingMinutes']} min" if st["allowed"] else st["reason"]
+        return f"🔓 bloqueio do dia desfeito para {name} ({state})"
+
+    if cmd == "/tempohist":
+        pid, rest, err = _split_profile(db, args)
+        if err:
+            return err
+        days = int(rest) if rest.strip().isdigit() else 7
+        days = max(1, min(days, 60))
+        kids = [db.profile(pid)] if pid else [p for p in db.profiles() if p["kind"] == "child"]
+        out = []
+        for p in kids:
+            hist = db.usage_history(p["id"], days)
+            total = sum(h["minutes"] for h in hist)
+            lines = [f"📺 {p['name']} — {total} min em {days} dias (média {total // days} min/dia)"]
+            for h in hist:
+                extra = (f" (+{h['bonus']} extra)" if h["bonus"] else "") + (" ⛔ bloqueado" if h["blocked"] else "")
+                lines.append(f"{WEEKDAYS[h['weekday']][:3]} {h['day'][8:10]}/{h['day'][5:7]}: {_fmt_min(h['minutes'])}{extra}")
+            out.append("\n".join(lines))
+        return "\n\n".join(out) or "nenhum perfil de criança"
+
+    if cmd == "/historico":
+        pid, rest, err = _split_profile(db, args)
+        if err:
+            return err
+        limit = max(1, min(int(rest) if rest.strip().isdigit() else 10, 30))
+        items = db.watch_history(pid, limit)
+        if not items:
+            return "nenhum vídeo assistido registrado ainda"
+        lines, keyboard = ["🕘 Últimos vídeos assistidos (os botões bloqueiam para todos os filhos):"], []
+        for i, w in enumerate(items, 1):
+            lines.append(f"{i}. {w['title'] or w['video_id']} — {w['channel'] or '?'} · {w['profile']} {w['local_ts'][8:10]}/{w['local_ts'][5:7]} {w['local_ts'][11:]}")
+            row = [{"text": f"🚫 {i} vídeo", "callback_data": f"hv:{w['id']}"}]
+            if w["channel"]:
+                row.append({"text": f"⛔ {i} canal", "callback_data": f"hc:{w['id']}"})
+            keyboard.append(row)
+        return "\n".join(lines), {"inline_keyboard": keyboard}
+
+    if cmd in ("/bloquearvideo", "/desbloquearvideo"):
+        pid, value, err = _split_profile(db, args)
+        if err:
+            return err
+        vid = video_id_from(value)
+        if not vid:
+            return f"use: {cmd} https://youtu.be/xxxxxxxxxxx"
+        if cmd == "/bloquearvideo":
+            db.block_video(vid, None, pid)
+            return f"🚫 vídeo bloqueado na {_where(db, pid)}: https://youtu.be/{vid}"
+        return (f"🔓 vídeo desbloqueado: https://youtu.be/{vid}" if db.unblock_video(vid)
+                else "esse vídeo não estava bloqueado")
+
     return "comando desconhecido. Veja /ajuda"
+
+
+def _fmt_min(m: int) -> str:
+    return f"{m // 60}h{m % 60:02d}" if m >= 60 else f"{m} min"
 
 
 def handle_callback(db: Database, data: str) -> str:
     action, _, raw_id = data.partition(":")
+    if action in ("hv", "hc"):
+        w = db.watch(int(raw_id)) if raw_id.isdigit() else None
+        if not w:
+            return "vídeo do histórico não encontrado"
+        if action == "hv":
+            db.block_video(w["video_id"], w["title"])
+            return f"🚫 vídeo bloqueado para todos os filhos: {w['title'] or w['video_id']}"
+        if not w["channel"]:
+            return "esse vídeo não tem canal"
+        db.add_channel(w["channel"])
+        return f"⛔ canal bloqueado na lista comum: {w['channel']}"
     ev = db.event(int(raw_id)) if raw_id.isdigit() else None
     if not ev:
         return "evento não encontrado"
@@ -216,7 +299,10 @@ class TelegramBot:
             return
         text = msg.get("text") or ""
         if text.startswith("/"):
-            self._post("sendMessage", chat_id=self.chat_id, text=handle_command(self.db, text)[:4000])
+            reply = handle_command(self.db, text)
+            reply, markup = reply if isinstance(reply, tuple) else (reply, None)
+            self._post("sendMessage", chat_id=self.chat_id, text=reply[:4000],
+                       disable_web_page_preview=True, reply_markup=markup)
 
     def start(self) -> None:
         if self.enabled:

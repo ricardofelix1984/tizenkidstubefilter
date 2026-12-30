@@ -50441,6 +50441,12 @@ app.post('/kids/usage', express.text({
 }), function (req, res) {
   return kidsProxy('POST', '/api/usage', typeof req.body === 'string' ? req.body : JSON.stringify(req.body || {}), res);
 });
+app.post('/kids/watch', express.text({
+  type: '*/*',
+  limit: '64kb'
+}), function (req, res) {
+  return kidsProxy('POST', '/api/watch', typeof req.body === 'string' ? req.body : JSON.stringify(req.body || {}), res);
+});
 // -------------------------------------------------------------------------------------
 
 var PORT = commonjsGlobal.isTizenTube ? 8095 : 8085;

@@ -96,6 +96,17 @@ export async function sendUsage(seconds) {
   }
 }
 
+// Histórico: registra no servidor o vídeo aberto num perfil de criança.
+export function sendWatch(details) {
+  const profile = state.profile;
+  if (!profile || profile.kind !== 'child' || !details?.videoId) return;
+  fetch(`${SERVICE}/watch`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ profileId: profile.id, videoId: details.videoId, title: details.title || null,
+      channel: details.author || null, channelId: details.channelId || null }),
+  }).catch((e) => console.warn('[KidsTubeFilter] histórico não registrado', e));
+}
+
 load();
 refreshConfig();
 setInterval(refreshConfig, 5 * 60 * 1000);

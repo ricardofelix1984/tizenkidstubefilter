@@ -39,17 +39,21 @@ export function buildPolicy(config, profile) {
   const chosen = profile ? [profile] : kids;
   const rules = [];
   const channels = [];
+  const blockedVideos = new Set();
   let allowed = null;
   for (const p of chosen) {
     rules.push(...(p.rules || []));
     channels.push(...(p.channels || []));
+    (p.blockedVideos || []).forEach((v) => blockedVideos.add(v));
     const set = new Set(p.allowedVideos || []);
     allowed = allowed ? new Set([...allowed].filter((v) => set.has(v))) : set;
   }
   const redirect = config?.redirectVideoId || null;
   const allowedVideos = allowed || new Set();
   if (redirect) allowedVideos.add(redirect); // o vídeo de substituição nunca é bloqueado (evita loop)
+  if (redirect) blockedVideos.delete(redirect);
   return {
+    blockedVideos,
     rules: compileRules(rules),
     channels: channels.map((c) => ({ pattern: c, re: phraseRegex(c), raw: c })),
     allowedVideos,
@@ -114,6 +118,11 @@ export function filterTree(node, policy, stats = { removed: [] }, depth = 0) {
       const item = node[i];
       if (isVideoItem(item)) {
         const vid = videoIdOf(item);
+        if (vid && policy.blockedVideos?.has(vid)) {
+          node.splice(i, 1);
+          stats.removed.push({ videoId: vid, reason: 'vídeo bloqueado', evidence: vid });
+          continue;
+        }
         if (!(vid && policy.allowedVideos.has(vid))) {
           const v = verdict(policy, collectText(item).join(' \n '));
           if (v) {
@@ -135,9 +144,10 @@ export function filterTree(node, policy, stats = { removed: [] }, depth = 0) {
 export function blockPlayer(r, policy) {
   const details = r?.videoDetails;
   if (!details || !r.playabilityStatus) return null;
-  if (policy.allowedVideos.has(details.videoId)) return null;
+  const byId = policy.blockedVideos?.has(details.videoId) ? { reason: 'vídeo bloqueado', evidence: details.videoId } : null;
+  if (!byId && policy.allowedVideos.has(details.videoId)) return null;
   const text = [details.title, details.shortDescription, (details.keywords || []).join(' ')].join(' \n ');
-  const v = verdict(policy, text, `${details.author || ''} ${details.channelId || ''}`) ||
+  const v = byId || verdict(policy, text, `${details.author || ''} ${details.channelId || ''}`) ||
     (findMatch(policy.channels, details.author) ? { reason: 'canal', evidence: details.author } : null);
   if (!v) return null;
   r.playabilityStatus = {

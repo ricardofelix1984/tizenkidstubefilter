@@ -178,3 +178,30 @@ def test_painel_tempo(client, db):
     assert db.screen_rule(ana, 2)["end"] == "21:00"  # nada gravado
     client.post(f"/tempo/{ana}/extra", data={"minutes": 30}, auth=AUTH)
     assert db._usage_row(ana, db.local_now().date().isoformat())[1] == 30
+
+
+def test_historico_bloqueio_de_video_e_dia(client, db):
+    ana = ids(db)["Ana"]
+    r = client.post("/api/watch", json={"profileId": ana, "videoId": "abcdefghijk", "title": "Desenho", "channel": "Canal X"})
+    assert r.status_code == 200 and r.json()["id"]
+    assert client.post("/api/watch", json={"profileId": ana, "videoId": "abcdefghijk"}).json()["id"] is None  # repetido
+    assert client.post("/api/watch", json={"profileId": ids(db)["Adulto"], "videoId": "abcdefghijk"}).status_code == 404
+    w = db.watch_history(ana)[0]
+    assert w["title"] == "Desenho" and w["profile"] == "Ana"
+    db.allow_video("abcdefghijk")
+    db.block_video("abcdefghijk", "Desenho")
+    cfg = db.tv_config()
+    assert "abcdefghijk" in cfg["profiles"][0]["blockedVideos"] and "abcdefghijk" not in cfg["profiles"][0]["allowedVideos"]
+    assert "Desenho" in client.get("/historico", auth=AUTH).text
+    assert client.post(f"/historico/{w['id']}/canal", auth=AUTH, follow_redirects=False).status_code == 303
+    assert [c["value"] for c in db.channels(None)] == ["Canal X"]
+    db.set_day_blocked(ana, True, MON_10)
+    st = db.screen_status(ana, MON_10)
+    assert not st["allowed"] and st["reason"] == "Tempo bloqueado hoje"
+    db.add_bonus(ana, 10, MON_10)  # dar tempo desfaz o bloqueio
+    assert db.screen_status(ana, MON_10)["allowed"]
+    hist = db.usage_history(ana, 3, MON_10)
+    assert [h["day"] for h in hist] == ["2026-12-28", "2026-12-27", "2026-12-26"] and hist[0]["bonus"] == 10
+    assert client.post(f"/tempo/{ana}/bloquear", auth=AUTH, follow_redirects=False).status_code == 303
+    assert not db.screen_status(ana)["allowed"]
+    assert client.post(f"/tempo/{ana}/zerar", auth=AUTH, follow_redirects=False).status_code == 303

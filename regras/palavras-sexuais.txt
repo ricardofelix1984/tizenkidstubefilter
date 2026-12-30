@@ -1,0 +1,73 @@
+# Conteúdo sexual inadequado para crianças (lista comum, 2026-12-30).
+# Mesmo formato de palavras-iniciais.txt: "re:" = regex; texto comparado sem acentos e em minúsculas.
+# Ficam DE FORA de propósito, por falso positivo em conteúdo infantil:
+#   pinto/pintinho (pintinho amarelinho), pica (pica-pau), rola/rolar, pau, perereca (sapo),
+#   piranha (peixe), pelada (futebol), gostosa (receita), chupar, comer, gozar (zoar), dick (Moby Dick),
+#   cock (galo), tit (pássaro), xana (nome).
+
+# --- Sexo e termos gerais ---
+re:\bsex(o|os|y)?\b
+re:\bsexua(l|is|lidade|lizad\w*)\b
+re:\bsensua(l|is|lidade)\b
+re:\berotic\w*
+re:\btrans(a|ar|ando|aram|ou|amos|ei)\b
+re:(\+18\b|\b18\+)
+re:\bproibido para menores\b
+re:\bvirgindade\b
+re:\bfetich\w*
+re:\bfetish\w*
+
+# --- Pornografia ---
+re:\bporn\w*
+re:\b(xvideos|pornhub|xnxx|xhamster|brazzers|redtube|onlyfans|hentai|ecchi|nsfw)\b
+re:\brule ?34\b
+
+# --- Nudez ---
+re:\bnud(e|es|ez|ismo|ista|istas)\b
+re:\bnu(a|as)\b
+re:\bpelad(o|os|inha|inho|inhas|inhos)\b
+re:\bsem (calcinha|sutia|roupa)\b
+re:\bnaked\b
+
+# --- Anatomia ---
+re:\bpenis\b
+re:\bvagina(s)?\b
+re:\bvulva(s)?\b
+re:\bclitoris\b
+re:\berec(ao|oes|il)\b
+re:\bpau duro\b
+re:\bxoxot\w*
+re:\bxerec\w*
+re:\b(boobs?|tits|pussy)\b
+
+# --- Atos ---
+re:\bpunhet\w*
+re:\bsiririca\w*
+re:\bmasturb\w*
+re:\bboquete\w*
+re:\bgozad(a|as|inha)\b
+re:\borgasm\w*
+re:\borgia(s)?\b
+re:\b(blowjob|handjob)\w*
+re:\bstrip ?(tease|club|per|pers)\b
+re:\bstrippers?\b
+
+# --- Desejo e insultos sexuais ---
+re:\btesao\b
+re:\btesud(o|a|os|as)\b
+re:\btarad(o|a|os|as|ao)\b
+re:\bsafad(o|os|inho|inha|ao|eza)\b
+re:\bputinh(a|as)\b
+re:\b(horny|kinky|milf)\b
+re:\b(slut|whore|hooker)\w*
+
+# --- Prostituição, abuso, objetos ---
+re:\bprostitu\w*
+re:\bgarot(o|a)s? de programa\b
+re:\bacompanhantes? de luxo\b
+re:\bestupr\w*
+re:\babuso sexual\b
+re:\bpedofil\w*
+re:\b(bdsm|sadomasoquis\w*)\b
+re:\b(dildo|vibrador|condom)\w*
+re:\b(camisinha|preservativo)s?\b

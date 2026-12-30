@@ -83,3 +83,33 @@ test('tempo esgotado: bloqueia qualquer vídeo, menos o de bloqueio', () => {
   assert.equal(redirect.playabilityStatus.status, 'OK');
   assert.equal(blockForTime({ contents: {} }, 'LGoWms_eOJE'), false);
 });
+
+test('lista de conteúdo sexual: pega as variações e deixa o conteúdo infantil passar', () => {
+  const rules = compileRules(readFileSync(new URL('../regras/palavras-sexuais.txt', import.meta.url), 'utf8')
+    .split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#'))
+    .map((l) => (l.startsWith('re:') ? { pattern: l.slice(3), regex: true } : { pattern: l, regex: false })));
+  assert.ok(rules.length >= 50);
+  for (const t of ['vídeo de SEXO', 'dança sensual', 'como transar', 'filme +18', 'conteúdo 18+', 'Pornografia',
+    'mulher nua', 'menina peladinha', 'ereção', 'punheta', 'masturbação', 'tesão', 'tarado', 'Wesley Safadão',
+    'garota de programa', 'stripper', 'sexy girl', 'Educação sexual', 'onlyfans', 'proibido para menores']) {
+    assert.ok(findMatch(rules, t), t);
+  }
+  for (const t of ['Pintinho amarelinho', 'Pica-Pau', 'pelada no campinho', 'receita gostosa de bolo', 'piranha no rio',
+    'sexta-feira', 'Essex', 'transamazônica', 'transporte', 'nuvem', 'nuance', 'rua da praia', 'eu não sei', 'perereca pulando',
+    'Moby Dick', 'o galo cocoricó', 'em 2018+ jogos', '+180 km', 'pomar', 'tarefa', 'safari',
+    'peito de frango', 'eleição', 'nunca']) {
+    assert.equal(findMatch(rules, t), null, t);
+  }
+});
+
+test('vídeo bloqueado pelo id: some dos cards e do player, mesmo sem palavra', () => {
+  const cfg = { redirectVideoId: 'LGoWms_eOJE', profiles: [{ id: 1, name: 'A', kind: 'child', rules: [], channels: [],
+    allowedVideos: ['vid00000001'], blockedVideos: ['vid00000001', 'LGoWms_eOJE'] }] };
+  const policy = buildPolicy(cfg, cfg.profiles[0]);
+  assert.ok(!policy.blockedVideos.has('LGoWms_eOJE'));
+  const r = { playabilityStatus: { status: 'OK' }, streamingData: {}, videoDetails: { videoId: 'vid00000001', title: 'desenho' } };
+  assert.equal(blockPlayer(r, policy).reason, 'vídeo bloqueado');
+  const tree = { items: [{ tileRenderer: { onSelectCommand: { watchEndpoint: { videoId: 'vid00000001' } }, metadata: { tileMetadataRenderer: { title: { simpleText: 'ok' } } } } }] };
+  const stats = filterTree(tree, policy);
+  assert.equal(stats.removed.length, 1);
+});

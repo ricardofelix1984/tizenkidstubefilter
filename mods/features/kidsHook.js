@@ -3,7 +3,7 @@
 
 import resolveCommand from '../resolveCommand.js';
 import { blockForTime, blockPlayer, filterTree, findMatch, manualCaptionTracks, vttToText } from './kidsFilter.js';
-import { getState, sendEvent } from './kidsState.js';
+import { getState, sendEvent, sendWatch } from './kidsState.js';
 
 let lastRedirect = 0;
 
@@ -75,7 +75,10 @@ function processResponse(r) {
     playRedirect();
     return;
   }
-  if (r.videoDetails && r.playabilityStatus?.status === 'OK') checkCaptions(r, policy);
+  if (r.videoDetails && r.playabilityStatus?.status === 'OK') {
+    if (r.videoDetails.videoId !== policy.redirectVideoId) sendWatch(r.videoDetails);
+    checkCaptions(r, policy);
+  }
   const stats = filterTree(r, policy);
   if (stats.removed.length) console.info('[KidsTubeFilter] cards removidos:', stats.removed.length);
 }

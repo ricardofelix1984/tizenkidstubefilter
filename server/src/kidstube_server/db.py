@@ -69,7 +69,30 @@ CREATE TABLE IF NOT EXISTS usage (
     bonus_minutes INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (profile_id, day)
 );
+-- vídeos assistidos nos perfis de criança (para o histórico no Telegram)
+CREATE TABLE IF NOT EXISTS watch_history (
+    id         INTEGER PRIMARY KEY,
+    ts         TEXT NOT NULL,          -- UTC ISO
+    local_ts   TEXT NOT NULL,          -- horário local AAAA-MM-DD HH:MM
+    profile_id INTEGER REFERENCES profiles(id) ON DELETE CASCADE,
+    video_id   TEXT NOT NULL,
+    title      TEXT,
+    channel    TEXT,
+    channel_id TEXT
+);
+-- vídeos bloqueados pelos pais (pelo id, independente das palavras)
+CREATE TABLE IF NOT EXISTS blocked_videos (
+    id         INTEGER PRIMARY KEY,
+    profile_id INTEGER REFERENCES profiles(id) ON DELETE CASCADE,
+    video_id   TEXT NOT NULL,
+    title      TEXT,
+    UNIQUE (profile_id, video_id)
+);
 """
+
+MIGRATIONS = [
+    "ALTER TABLE usage ADD COLUMN blocked INTEGER NOT NULL DEFAULT 0",  # tempo bloqueado no dia pelos pais
+]
 
 WEEKDAYS = ["Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado", "Domingo"]
 DEFAULT_WINDOW = ("06:00", "24:00")
@@ -138,6 +161,12 @@ class Database:
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA foreign_keys = ON")
         self.conn.executescript(SCHEMA)
+        for sql in MIGRATIONS:
+            try:
+                with self.conn:
+                    self.conn.execute(sql)
+            except sqlite3.OperationalError:
+                pass  # já aplicada
         with self.conn:
             for k, v in DEFAULT_SETTINGS.items():
                 self.conn.execute("INSERT OR IGNORE INTO settings(key, value) VALUES (?, ?)", (k, v))
@@ -330,9 +359,9 @@ class Database:
 
     def _usage_row(self, profile_id: int, day: str) -> tuple[int, int]:
         row = self.conn.execute(
-            "SELECT seconds, bonus_minutes FROM usage WHERE profile_id = ? AND day = ?", (profile_id, day)
+            "SELECT seconds, bonus_minutes, blocked FROM usage WHERE profile_id = ? AND day = ?", (profile_id, day)
         ).fetchone()
-        return (row[0], row[1]) if row else (0, 0)
+        return (row[0], row[1], row[2]) if row else (0, 0, 0)
 
     def add_usage(self, profile_id: int, seconds: int, at: datetime | None = None) -> None:
         seconds = max(0, min(int(seconds), 180))  # um aviso da TV cobre no máximo 3 min
@@ -351,9 +380,97 @@ class Database:
         with self.conn:
             self.conn.execute(
                 "INSERT INTO usage(profile_id, day, bonus_minutes) VALUES (?, ?, ?)"
-                " ON CONFLICT(profile_id, day) DO UPDATE SET bonus_minutes = bonus_minutes + excluded.bonus_minutes",
+                " ON CONFLICT(profile_id, day) DO UPDATE SET bonus_minutes = bonus_minutes + excluded.bonus_minutes,"
+                " blocked = 0",
                 (profile_id, day, int(minutes)),
             )
+
+    def set_day_blocked(self, profile_id: int, blocked: bool, at: datetime | None = None) -> None:
+        """Bloqueia (ou libera) o tempo de tela do dia inteiro, independente do limite."""
+        day = (at or self.local_now()).date().isoformat()
+        with self.conn:
+            self.conn.execute(
+                "INSERT INTO usage(profile_id, day, blocked) VALUES (?, ?, ?)"
+                " ON CONFLICT(profile_id, day) DO UPDATE SET blocked = excluded.blocked",
+                (profile_id, day, int(blocked)),
+            )
+
+    def usage_history(self, profile_id: int, days: int = 7, at: datetime | None = None) -> list[dict]:
+        """Uso dos últimos `days` dias (hoje primeiro), com zeros nos dias sem uso."""
+        today = (at or self.local_now()).date()
+        rows = {r["day"]: r for r in self.conn.execute(
+            "SELECT day, seconds, bonus_minutes, blocked FROM usage WHERE profile_id = ? AND day >= ?",
+            (profile_id, (today - timedelta(days=days - 1)).isoformat()),
+        )}
+        out = []
+        for i in range(days):
+            d = today - timedelta(days=i)
+            r = rows.get(d.isoformat())
+            out.append({
+                "day": d.isoformat(), "weekday": d.weekday(),
+                "minutes": (r["seconds"] // 60) if r else 0,
+                "bonus": r["bonus_minutes"] if r else 0,
+                "blocked": bool(r["blocked"]) if r else False,
+            })
+        return out
+
+    # --- histórico e vídeos bloqueados --------------------------------------
+    def add_watch(self, profile_id: int, video_id: str, title: str | None = None,
+                  channel: str | None = None, channel_id: str | None = None) -> int | None:
+        """Registra um vídeo assistido; ignora repetição do mesmo vídeo no mesmo perfil em 30 min."""
+        recent = self.conn.execute(
+            "SELECT id FROM watch_history WHERE profile_id = ? AND video_id = ? AND ts >= ?",
+            (profile_id, video_id, (datetime.now(timezone.utc) - timedelta(minutes=30)).isoformat(timespec="seconds")),
+        ).fetchone()
+        if recent:
+            return None
+        with self.conn:
+            cur = self.conn.execute(
+                "INSERT INTO watch_history(ts, local_ts, profile_id, video_id, title, channel, channel_id)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (now(), self.local_now().strftime("%Y-%m-%d %H:%M"), profile_id, video_id, title, channel, channel_id),
+            )
+            # guarda só os últimos 2000 registros
+            self.conn.execute("DELETE FROM watch_history WHERE id <= (SELECT MAX(id) - 2000 FROM watch_history)")
+        return cur.lastrowid
+
+    def watch_history(self, profile_id: int | None = None, limit: int = 10) -> list[sqlite3.Row]:
+        sql = ("SELECT w.*, p.name AS profile FROM watch_history w LEFT JOIN profiles p ON p.id = w.profile_id"
+               + (" WHERE w.profile_id = ?" if profile_id else "") + " ORDER BY w.id DESC LIMIT ?")
+        return list(self.conn.execute(sql, (profile_id, limit) if profile_id else (limit,)))
+
+    def watch(self, watch_id: int) -> sqlite3.Row | None:
+        return self.conn.execute("SELECT * FROM watch_history WHERE id = ?", (watch_id,)).fetchone()
+
+    def block_video(self, video_id: str, title: str | None = None, profile_id: int | None = None) -> None:
+        with self.conn:
+            exists = self.conn.execute(
+                "SELECT 1 FROM blocked_videos WHERE video_id = ? AND profile_id IS ?", (video_id, profile_id)
+            ).fetchone()
+            if not exists:
+                self.conn.execute(
+                    "INSERT INTO blocked_videos(profile_id, video_id, title) VALUES (?, ?, ?)", (profile_id, video_id, title)
+                )
+            # bloquear tira o vídeo dos liberados (senão a liberação venceria)
+            self.conn.execute("DELETE FROM allowed_videos WHERE video_id = ?", (video_id,))
+        self.bump()
+
+    def unblock_video(self, video_id: str) -> bool:
+        with self.conn:
+            cur = self.conn.execute("DELETE FROM blocked_videos WHERE video_id = ?", (video_id,))
+        if cur.rowcount:
+            self.bump()
+        return cur.rowcount > 0
+
+    def remove_blocked(self, row_id: int) -> None:
+        with self.conn:
+            self.conn.execute("DELETE FROM blocked_videos WHERE id = ?", (row_id,))
+        self.bump()
+
+    def blocked_videos(self, profile_id: int | None = None) -> list[sqlite3.Row]:
+        return list(self.conn.execute(
+            "SELECT * FROM blocked_videos WHERE profile_id IS ? ORDER BY id DESC", (profile_id,)
+        ))
 
     def reset_usage(self, profile_id: int, at: datetime | None = None) -> None:
         day = (at or self.local_now()).date().isoformat()
@@ -364,7 +481,7 @@ class Database:
         """Situação de agora para um perfil de criança: pode assistir? quanto falta?"""
         at = at or self.local_now()
         rule = self.screen_rule(profile_id, at.weekday())
-        seconds, bonus = self._usage_row(profile_id, at.date().isoformat())
+        seconds, bonus, blocked = self._usage_row(profile_id, at.date().isoformat())
         used = seconds // 60
         minute = at.hour * 60 + at.minute
         s_min, e_min = parse_hhmm(rule["start"]), parse_hhmm(rule["end"])
@@ -375,7 +492,9 @@ class Database:
             "allowed": True, "reason": None, "usedMinutes": used, "limitMinutes": limit,
             "remainingMinutes": max(0, remaining), "window": f"{rule['start']}–{rule['end']}",
         }
-        if not s_min <= minute < e_min:
+        if blocked:
+            status.update(allowed=False, reason="Tempo bloqueado hoje", remainingMinutes=0)
+        elif not s_min <= minute < e_min:
             status.update(allowed=False, reason="Fora do horário", remainingMinutes=0)
         elif limit is not None and used >= limit:
             status.update(allowed=False, reason="Tempo de hoje esgotado", remainingMinutes=0)
@@ -386,6 +505,7 @@ class Database:
         common_rules = [{"pattern": r["pattern"], "regex": bool(r["is_regex"])} for r in self.rules(None)]
         common_channels = [c["value"] for c in self.channels(None)]
         common_allowed = [a["video_id"] for a in self.allowed_videos(None)]
+        common_blocked = [b["video_id"] for b in self.blocked_videos(None)]
         profiles = []
         for p in self.profiles():
             if p["kind"] == "adult":
@@ -400,6 +520,7 @@ class Database:
                 ],
                 "channels": common_channels + [c["value"] for c in self.channels(p["id"])],
                 "allowedVideos": common_allowed + [a["video_id"] for a in self.allowed_videos(p["id"])],
+                "blockedVideos": common_blocked + [b["video_id"] for b in self.blocked_videos(p["id"])],
                 "screen": self.screen_status(p["id"]),
             })
         return {

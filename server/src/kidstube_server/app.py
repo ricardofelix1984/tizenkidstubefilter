@@ -33,7 +33,7 @@ def _page(title: str, body: str, msg: str = "", err: str = "") -> HTMLResponse:
         "<!doctype html><html lang=pt-BR><head><meta charset=utf-8>"
         "<meta name=viewport content='width=device-width,initial-scale=1'>"
         f"<title>{escape(title)} · KidsTube</title><style>{STYLE}</style></head><body>"
-        "<nav><a href='/'>Perfis e ajustes</a><a href='/regras'>Lista comum</a><a href='/tempo'>Tempo de tela</a><a href='/bloqueios'>Bloqueios</a></nav>"
+        "<nav><a href='/'>Perfis e ajustes</a><a href='/regras'>Lista comum</a><a href='/tempo'>Tempo de tela</a><a href='/historico'>Histórico</a><a href='/bloqueios'>Bloqueios</a></nav>"
         f"<h1>{escape(title)}</h1>{note}{body}</body></html>"
     )
 
@@ -83,6 +83,21 @@ def create_app(db: Database, panel_password: str, notify: Notifier | None = None
             raise HTTPException(404, "perfil de criança não encontrado")
         db.add_usage(pid, seconds)
         return db.screen_status(pid)
+
+    @app.post("/api/watch")
+    async def watch(request: Request):
+        """A TV registra um vídeo aberto num perfil de criança (histórico)."""
+        data = await request.json()
+        try:
+            pid = int(data.get("profileId"))
+        except (TypeError, ValueError):
+            raise HTTPException(400, "profileId é obrigatório")
+        vid = str(data.get("videoId") or "")[:20]
+        prof = db.profile(pid)
+        if not prof or prof["kind"] != "child" or not vid:
+            raise HTTPException(404, "perfil de criança ou vídeo inválido")
+        clip = lambda k: (str(data.get(k))[:300] if data.get(k) else None)
+        return {"ok": True, "id": db.add_watch(pid, vid, clip("title"), clip("channel"), clip("channelId"))}
 
     # --- painel -------------------------------------------------------------
     parent = [Depends(require_parent)]
@@ -166,6 +181,11 @@ def create_app(db: Database, panel_password: str, notify: Notifier | None = None
             f"<td><form class=inline method=post action='/liberados/{a['id']}/remover{q}'><button>Remover</button></form></td></tr>"
             for a in db.allowed_videos(pid)
         )
+        blocked_rows = "".join(
+            f"<tr><td><a href='https://youtu.be/{escape(b['video_id'])}' target=_blank rel=noopener>{escape(b['title'] or b['video_id'])}</a></td>"
+            f"<td><form class=inline method=post action='/bloqueados/{b['id']}/remover{q}'><button>Desbloquear</button></form></td></tr>"
+            for b in db.blocked_videos(pid)
+        )
         return _page(title, f"""
 <p class=muted>{hint}</p>
 <h2>Palavras</h2>
@@ -175,6 +195,10 @@ def create_app(db: Database, panel_password: str, notify: Notifier | None = None
 <p class=muted>Passam mesmo que casem com uma regra.</p>
 <form method=post action='/liberados{q}'><input type=text name=video placeholder='Link ou id do vídeo' required> <button>Liberar</button></form>
 <table><tr><th>Vídeo</th><th></th></tr>{allowed_rows}</table>
+<h2>Vídeos bloqueados</h2>
+<p class=muted>Bloqueados pelo id, mesmo sem nenhuma palavra proibida.</p>
+<form method=post action='/bloqueados{q}'><input type=text name=video placeholder='Link ou id do vídeo' required> <button>Bloquear</button></form>
+<table><tr><th>Vídeo</th><th></th></tr>{blocked_rows}</table>
 <h2>Canais bloqueados</h2>
 <form method=post action='/canais{q}'><input type=text name=value placeholder='Nome exato do canal ou id UC…' required> <button>Bloquear</button></form>
 <table><tr><th>Canal</th><th></th></tr>{chan_rows}</table>
@@ -216,6 +240,45 @@ def create_app(db: Database, panel_password: str, notify: Notifier | None = None
         db.allow_video(vid, None, perfil)
         return _back(back, msg="vídeo liberado")
 
+    @app.post("/bloqueados", dependencies=parent)
+    def block(perfil: int | None = None, video: str = Form(...)):
+        from .telegram import video_id_from
+        back = f"/regras{'?perfil=' + str(perfil) if perfil else ''}"
+        vid = video_id_from(video)
+        if not vid:
+            return _back(back, err="link ou id de vídeo inválido")
+        db.block_video(vid, None, perfil)
+        return _back(back, msg="vídeo bloqueado")
+
+    @app.post("/bloqueados/{row_id}/remover", dependencies=parent)
+    def unblock(row_id: int, perfil: int | None = None):
+        db.remove_blocked(row_id)
+        return _back(f"/regras{'?perfil=' + str(perfil) if perfil else ''}", msg="vídeo desbloqueado")
+
+    @app.get("/historico", response_class=HTMLResponse, dependencies=parent)
+    def history(perfil: int | None = None, msg: str = "", err: str = ""):
+        rows = ""
+        for w in db.watch_history(perfil, 100):
+            vid = escape(w["video_id"])
+            acts = f"<form class=inline method=post action='/historico/{w['id']}/video'><button>Bloquear vídeo</button></form> "
+            if w["channel"]:
+                acts += f"<form class=inline method=post action='/historico/{w['id']}/canal'><button>Bloquear canal</button></form>"
+            rows += (f"<tr><td class=muted>{escape(w['local_ts'])}</td><td>{escape(w['profile'] or '')}</td>"
+                     f"<td><a href='https://youtu.be/{vid}' target=_blank rel=noopener>{escape(w['title'] or w['video_id'])}</a>"
+                     f"<br><span class=muted>{escape(w['channel'] or '')}</span></td><td>{acts}</td></tr>")
+        kids = " ".join(f"<a href='/historico?perfil={p['id']}'>{escape(p['name'])}</a>" for p in db.profiles() if p["kind"] == "child")
+        return _page("Histórico", f"<p>Filtrar: <a href='/historico'>todos</a> {kids}</p>"
+                     "<p class=muted>Bloqueios feitos aqui valem para todos os perfis de criança.</p>"
+                     f"<table><tr><th>Quando</th><th>Perfil</th><th>Vídeo</th><th></th></tr>{rows}</table>", msg, err)
+
+    @app.post("/historico/{watch_id}/{acao}", dependencies=parent)
+    def history_action(watch_id: int, acao: str):
+        from .telegram import handle_callback
+        code = {"video": "hv", "canal": "hc"}.get(acao)
+        if not code:
+            return _back("/historico", err="ação inválida")
+        return _back("/historico", msg=handle_callback(db, f"{code}:{watch_id}"))
+
     @app.post("/liberados/{row_id}/remover", dependencies=parent)
     def disallow(row_id: int, perfil: int | None = None):
         db.disallow_video(row_id)
@@ -248,11 +311,19 @@ def create_app(db: Database, panel_password: str, notify: Notifier | None = None
                          f"<td><input class=short type=text name=end{d} value='{escape(r['end'], quote=True)}'></td>"
                          f"<td><input class=short type=text name=limit{d} value='{lim}' placeholder='—'> min</td></tr>")
             pid = p["id"]
+            days_txt = " · ".join(
+                f"{WEEKDAYS[h['weekday']][:3]} {h['day'][8:10]}/{h['day'][5:7]}: {h['minutes']} min" + (" (bloqueado)" if h["blocked"] else "")
+                for h in db.usage_history(pid, 7)
+            )
             parts.append(f"""
 <h2>{escape(p['name'])}</h2>
 <p>Hoje: usou <b>{st['usedMinutes']} min</b> de {limit_txt} · horário {escape(st['window'])} · {state}</p>
 <form class=inline method=post action='/tempo/{pid}/extra'><input type=hidden name=minutes value=30><button>+30 min hoje</button></form>
 <form class=inline method=post action='/tempo/{pid}/zerar'><button>Zerar uso de hoje</button></form>
+<form class=inline method=post action='/tempo/{pid}/bloquear'><button>Bloquear hoje</button></form>
+<form class=inline method=post action='/tempo/{pid}/liberar'><button>Desbloquear hoje</button></form>
+<a href='/historico?perfil={pid}'>vídeos assistidos</a>
+<p class=muted>Últimos dias: {days_txt}</p>
 <form method=post action='/tempo/{pid}'>
 <table><tr><th>Dia</th><th>Início</th><th>Fim</th><th>Limite</th></tr>{rows}</table>
 <p><button>Salvar horários de {escape(p['name'])}</button></p></form>""")
@@ -288,6 +359,21 @@ def create_app(db: Database, panel_password: str, notify: Notifier | None = None
             return _back("/tempo", err="perfil ou minutos inválidos")
         db.add_bonus(pid, minutes)
         return _back("/tempo", msg=f"+{minutes} min hoje para {prof['name']}")
+
+    def _block_day(pid: int, blocked: bool):
+        prof = _child_or_none(pid)
+        if not prof:
+            return _back("/tempo", err="perfil inválido")
+        db.set_day_blocked(pid, blocked)
+        return _back("/tempo", msg=f"tempo de hoje de {prof['name']} {'bloqueado' if blocked else 'desbloqueado'}")
+
+    @app.post("/tempo/{pid}/bloquear", dependencies=parent)
+    def block_today(pid: int):
+        return _block_day(pid, True)
+
+    @app.post("/tempo/{pid}/liberar", dependencies=parent)
+    def unblock_today(pid: int):
+        return _block_day(pid, False)
 
     @app.post("/tempo/{pid}/zerar", dependencies=parent)
     def reset_time(pid: int):

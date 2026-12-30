@@ -38,6 +38,7 @@ function kidsProxy(method, path, body, res) {
 app.get('/kids/config', (req, res) => kidsProxy('GET', '/api/config', null, res));
 app.post('/kids/event', express.text({ type: '*/*', limit: '64kb' }), (req, res) => kidsProxy('POST', '/api/events', typeof req.body === 'string' ? req.body : JSON.stringify(req.body || {}), res));
 app.post('/kids/usage', express.text({ type: '*/*', limit: '64kb' }), (req, res) => kidsProxy('POST', '/api/usage', typeof req.body === 'string' ? req.body : JSON.stringify(req.body || {}), res));
+app.post('/kids/watch', express.text({ type: '*/*', limit: '64kb' }), (req, res) => kidsProxy('POST', '/api/watch', typeof req.body === 'string' ? req.body : JSON.stringify(req.body || {}), res));
 // -------------------------------------------------------------------------------------
 
 const PORT = global.isTizenTube ? 8095 : 8085;

@@ -72,3 +72,27 @@ def test_bot_tempo_e_mais():
     assert handle_command(d, "/tempo").startswith("Ana: usou 0 min de sem limite")
     assert "use:" in handle_command(d, "/mais 30")
     assert "+30 min" in handle_command(d, "/mais @Ana 30")
+
+
+def test_bot_historico_bloqueios_e_tempo():
+    from kidstube_server.db import Database
+    from kidstube_server.telegram import handle_callback, handle_command
+    d = Database(":memory:")
+    d.add_profile("Ana", "child")
+    ana = d.profile_by_name("Ana")["id"]
+    assert "nenhum vídeo" in handle_command(d, "/historico")
+    wid = d.add_watch(ana, "abcdefghijk", "Desenho", "Canal X")
+    text, markup = handle_command(d, "/historico @Ana")
+    assert "1. Desenho — Canal X · Ana" in text
+    assert [b["callback_data"] for b in markup["inline_keyboard"][0]] == [f"hv:{wid}", f"hc:{wid}"]
+    assert "bloqueado" in handle_callback(d, f"hv:{wid}")
+    assert d.blocked_videos(None)[0]["video_id"] == "abcdefghijk"
+    assert "canal bloqueado" in handle_callback(d, f"hc:{wid}")
+    assert "não encontrado" in handle_callback(d, "hv:999")
+    assert "bloqueado pelo resto de hoje" in handle_command(d, "/bloqueartempo @Ana")
+    assert not d.screen_status(ana)["allowed"]
+    assert "desfeito" in handle_command(d, "/liberartempo @Ana")
+    assert "use:" in handle_command(d, "/bloqueartempo")
+    assert handle_command(d, "/tempohist @Ana 3").startswith("📺 Ana — 0 min em 3 dias")
+    assert "bloqueado na lista comum" in handle_command(d, "/bloquearvideo https://youtu.be/zyxwvutsrqp")
+    assert "desbloqueado" in handle_command(d, "/desbloquearvideo zyxwvutsrqp")
